@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>__DECK_TITLE__</title>
+
+<!-- KaTeX: delete these three tags if no math anywhere. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css"/>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"
+  onload="window.__katexReady=true"></script>
+
+<!-- Plotly: leave if any slide uses it. __pendingLibs makes onShow wait for it. -->
+<script>window.__pendingLibs = (window.__pendingLibs||[]).concat(['Plotly']);</script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+
+<!-- D3 / Chart.js / three.js: uncomment & list in __pendingLibs.
+<script>window.__pendingLibs.push('d3');</script>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+
+<script>window.__pendingLibs.push('Chart');</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+-->
+
+<style>
+:root{
+  --bg:#0e1116; --panel:#161a22; --ink:#e8e6dc; --muted:#9aa3b2;
+  --blue:#5dade2; --teal:#48c9b0; --gold:#f4d35e; --red:#e74c3c;
+  --green:#58d68d; --purple:#bb8fce;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--ink);
+  font-family:"Iowan Old Style","Palatino Linotype",Georgia,serif;overflow:hidden}
+.deck{position:relative;width:100vw;height:100vh}
+.slide{position:absolute;inset:0;display:none;flex-direction:column;padding:36px 64px;
+  opacity:0;transition:opacity .5s ease}
+.slide.active{display:flex;opacity:1}
+h1,h2,h3{font-weight:600;letter-spacing:.2px;margin:0 0 12px 0}
+h1{font-size:54px;color:#fff} h2{font-size:36px;color:var(--gold)} h3{font-size:22px;color:var(--blue)}
+p,li{font-size:20px;line-height:1.5;color:var(--ink)}
+.muted{color:var(--muted)}
+.tag{display:inline-block;background:var(--panel);color:var(--gold);padding:4px 10px;border-radius:8px;font-size:14px;margin-right:8px}
+.nav{position:fixed;bottom:14px;right:18px;z-index:50;display:flex;gap:8px;align-items:center}
+.nav button{background:var(--panel);color:var(--ink);border:1px solid #2a3140;padding:6px 12px;border-radius:8px;cursor:pointer;font-size:14px}
+.nav button:hover{background:#222a36}
+.counter{color:var(--muted);font-size:13px;margin-left:10px}
+.progress{position:fixed;top:0;left:0;height:3px;background:var(--gold);z-index:60;transition:width .3s}
+.row{display:flex;gap:24px;flex:1;min-height:0}
+.col{flex:1;display:flex;flex-direction:column;min-width:0}
+.card{background:var(--panel);border:1px solid #232a36;border-radius:14px;padding:18px;display:flex;flex-direction:column;flex:1;min-height:0}
+.center{display:flex;align-items:center;justify-content:center;flex:1;flex-direction:column}
+.eq{font-size:28px;color:#fff;margin:18px 0;text-align:center}
+.bigeq{font-size:34px;color:#fff;text-align:center;margin:20px 0}
+.controls{display:flex;gap:14px;align-items:center;margin:6px 0 12px 0;flex-wrap:wrap}
+.controls label{color:var(--muted);font-size:14px}
+input[type=range]{accent-color:var(--gold);width:240px}
+select,button.pill{background:#1f2530;color:var(--ink);border:1px solid #2a3140;border-radius:8px;padding:6px 10px;font-size:14px;cursor:pointer}
+/* CRITICAL: plot/canvas containers MUST have a guaranteed non-zero height.
+   Flex collapse is the #1 cause of "the chart doesn't appear".
+   min-width:0 prevents flex children from refusing to shrink when content overflows. */
+.plot,.viz,canvas.viz{flex:1 1 auto;min-height:240px;width:100%;min-width:0}
+.kvs{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:18px}
+.kvs b{color:var(--gold);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:17px}
+th,td{padding:8px 12px;border-bottom:1px solid #232a36;text-align:left}
+th{color:var(--gold);font-weight:600}
+td.num{font-family:ui-monospace,monospace;color:var(--teal)}
+.hint{color:var(--muted);font-size:13px;margin-top:4px}
+.glow{text-shadow:0 0 18px rgba(244,211,94,.45)}
+.title-page{justify-content:center;align-items:center;text-align:center}
+.title-page h1{font-size:64px}
+.title-page .sub{font-size:24px;color:var(--muted);margin-top:6px}
+.title-page .meta{margin-top:36px;color:var(--muted);font-size:16px}
+.footer{position:fixed;bottom:14px;left:18px;font-size:13px;color:var(--muted);z-index:50}
+.kbdhint{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);font-size:12px;color:#555;z-index:40}
+.badge-pass{color:var(--green)}
+</style>
+
+<!-- RTL: set <html lang="ar" dir="rtl"> and uncomment Arabic fonts.
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Amiri:wght@400;700&display=swap" rel="stylesheet"/>
+<style>html,body{font-family:'IBM Plex Sans Arabic','Amiri',serif}</style>
+-->
+</head>
+<body>
+
+<!-- ============================================================
+ON-SCREEN ERROR CATCHER — DO NOT DELETE.
+Catches sync errors, unhandled promise rejections, and routes
+console.error to a visible banner. Without this, viz that fails
+to paint stays silent and you'll waste hours hunting it.
+============================================================ -->
+<div id="errbox" style="display:none;position:fixed;top:8px;left:8px;right:8px;z-index:9999;
+  background:#3a1414;color:#ffd5d5;padding:10px 14px;border:1px solid #e74c3c;border-radius:8px;
+  font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap;max-height:40vh;overflow:auto"></div>
+<script>
+(function(){
+  const b=()=>document.getElementById('errbox');
+  function show(tag, msg){
+    const el=b(); if(!el) return;
+    el.style.display='block';
+    el.textContent += `[${tag}] ${msg}\n`;
+  }
+  window.addEventListener('error', e=>show('ERR',
+    (e.message||e)+(e.filename?` @ ${(e.filename||'').split('/').pop()}:${e.lineno}:${e.colno}`:'')));
+  window.addEventListener('unhandledrejection', e=>show('PROMISE',
+    (e.reason && (e.reason.stack||e.reason.message)) || String(e.reason)));
+  const origErr=console.error;
+  console.error=function(){
+    try{ show('CONSOLE', Array.from(arguments).map(a=>a&&a.stack||String(a)).join(' ')); }catch(_){}
+    origErr.apply(console, arguments);
+  };
+})();
+</script>
+
+<div class="progress" id="progress"></div>
+<div class="deck" id="deck"></div>
+<div class="nav">
+  <button onclick="prev()">◀ Prev</button>
+  <button onclick="next()">Next ▶</button>
+  <span class="counter" id="counter"></span>
+</div>
+<div class="footer">__FOOTER__</div>
+<div class="kbdhint">← → / Space to navigate · 1–9 jump · F fullscreen</div>
+
+<!-- Selftest report panel — populated by ?selftest=1. Verify script greps this. -->
+<pre id="selftest-report" style="display:none;position:fixed;inset:0;background:#000;color:#9be3c2;font-family:ui-monospace,monospace;font-size:12px;padding:16px;z-index:9998;white-space:pre-wrap;overflow:auto"></pre>
+
+<!-- Data payload — inject_data.py replaces __DATA_PLACEHOLDER__. -->
+<script id="DATA" type="application/json">__DATA_PLACEHOLDER__</script>
+
+<script>
+const DATA = (function(){
+  try{ return JSON.parse(document.getElementById('DATA').textContent); }
+  catch(e){ console.error('DATA parse failed', e); return {}; }
+})();
+
+const slides = [];
+function addSlide(html, onShow){ slides.push({html, onShow}); }
+
+// LIBRARY-READY GATE — onShow must wait until CDN libs are defined.
+function whenLibsReady(){
+  return new Promise(resolve=>{
+    const need = (window.__pendingLibs||[]).slice();
+    let attempts = 0;
+    (function poll(){
+      const missing = need.filter(k => !window[k]);
+      if(missing.length===0) return resolve();
+      if(++attempts > 100){ console.error('Libraries failed to load: '+missing.join(', ')); return resolve(); }
+      setTimeout(poll, 100);
+    })();
+  });
+}
+const LIBS_READY = whenLibsReady();
+
+// Plotly helpers — dark theme, transparent bg, scoped.
+function plotConf(){ return {responsive:true, displayModeBar:false}; }
+function layout(extra){
+  return Object.assign({
+    paper_bgcolor:'rgba(0,0,0,0)', plot_bgcolor:'rgba(0,0,0,0)',
+    font:{color:'#e8e6dc', family:'Iowan Old Style, Georgia, serif', size:14},
+    margin:{l:60,r:30,t:30,b:50},
+    legend:{bgcolor:'rgba(0,0,0,0)', font:{color:'#e8e6dc'}}
+  }, extra||{});
+}
+
+// ============================================================
+// === ADD YOUR SLIDES HERE — example below, replace.
+// onShow receives the activated .slide root; use root.querySelector
+// instead of getElementById so duplicate IDs across slides don't collide.
+// ============================================================
+addSlide(`
+<div class="slide title-page">
+  <h1 class="glow">__DECK_TITLE__</h1>
+  <div class="sub">Subtitle goes here</div>
+  <div class="meta">__FOOTER__</div>
+</div>`);
+// ============================================================
+
+
+// RENDER LOOP
+// - waits for CDN libs before onShow
+// - 32 ms setTimeout (NOT rAF — rAF doesn't fire in headless --dump-dom)
+// - render token + isConnected check kills stale onShow calls from rapid nav / selftest
+// - re-renders KaTeX inside the active slide
+// - resizes Plotly on window resize
+let idx = 0;
+let renderToken = 0;
+function render(){
+  const myToken = ++renderToken;
+  const myIdx = idx;
+  const mySlide = slides[idx];
+  const deck = document.getElementById('deck');
+  deck.innerHTML = mySlide.html;
+  const sl = deck.querySelector('.slide');
+  if(sl) sl.classList.add('active');
+  document.getElementById('counter').textContent = `${myIdx+1} / ${slides.length}`;
+  document.getElementById('progress').style.width = `${(myIdx+1)/slides.length*100}%`;
+  if(window.renderMathInElement){
+    renderMathInElement(deck, {delimiters:[
+      {left:'$$',right:'$$',display:true},
+      {left:'$',right:'$',display:false}]});
+  }
+  if(mySlide.onShow){
+    LIBS_READY.then(()=>{
+      setTimeout(()=>{
+        if(myToken!==renderToken || !sl || !sl.isConnected) return; // stale render
+        try{ mySlide.onShow(sl); }
+        catch(e){ console.error('onShow slide '+(myIdx+1)+':', e); }
+      }, 32);
+    });
+  }
+}
+function next(){ idx = Math.min(slides.length-1, idx+1); render(); }
+function prev(){ idx = Math.max(0, idx-1); render(); }
+window.next = next; window.prev = prev;
+
+document.addEventListener('keydown', e=>{
+  const t = e.target && (e.target.tagName||'').toLowerCase();
+  if(t==='input' || t==='textarea' || t==='select') return;
+  if(e.key==='ArrowRight' || e.key===' ') next();
+  else if(e.key==='ArrowLeft') prev();
+  else if(e.key==='f' || e.key==='F'){
+    if(document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  } else if(/^[0-9]$/.test(e.key)){
+    const n = +e.key; if(n>=1 && n<=slides.length){ idx = n-1; render(); }
+  }
+});
+
+window.addEventListener('resize', ()=>{
+  if(!window.Plotly) return;
+  document.querySelectorAll('.slide.active .plot,.slide.active .js-plotly-plot').forEach(el=>{
+    try{ Plotly.Plots.resize(el); }catch(_){}
+  });
+});
+
+// SELFTEST — visit slides.html?selftest=1 to auto-walk every slide.
+// Reports per-slide: error capture, empty-plot containers, plot count.
+// Verify script reads #selftest-report and sets <title> to "SELFTEST OK" on success.
+async function runSelfTest(){
+  const report = document.getElementById('selftest-report');
+  report.style.display='block';
+  const errBox = document.getElementById('errbox');
+  const lines = ['SELFTEST START — '+slides.length+' slides'];
+  let failed = 0;
+  await LIBS_READY;
+  for(let i=0;i<slides.length;i++){
+    idx=i;
+    const before = errBox.textContent;
+    render();
+    await new Promise(r=>setTimeout(r,500));
+    const slide = document.querySelector('.slide.active');
+    const newErr = errBox.textContent.slice(before.length).trim();
+    const plots = slide ? slide.querySelectorAll('.plot,.viz,canvas,.js-plotly-plot') : [];
+    let empty = 0;
+    plots.forEach(p=>{
+      // Headless --dump-dom returns 0×0 rects for in-flex elements even
+      // when fully painted. Use child count as the truth signal instead.
+      const isCanvas = p.tagName==='CANVAS';
+      const hasContent = isCanvas || p.children.length>0;
+      if(!hasContent) empty++;
+    });
+    const bad = newErr || empty>0;
+    if(bad) failed++;
+    lines.push(`slide ${i+1}: plots=${plots.length} empty=${empty}` +
+      (newErr ? ' ERR:'+newErr.replace(/\s+/g,' ').slice(0,200) : ''));
+  }
+  lines.push(`SELFTEST DONE — failed=${failed}/${slides.length}`);
+  report.textContent = lines.join('\n');
+  document.title = failed===0 ? 'SELFTEST OK' : 'SELFTEST FAIL';
+}
+if(new URLSearchParams(location.search).get('selftest')==='1'){
+  window.addEventListener('load', ()=>setTimeout(runSelfTest, 200));
+} else {
+  render();
+}
+</script>
+</body>
+</html>
