@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Software factory CLI (Bun + TypeScript, no dependencies).
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+exec bun "$DIR/src/cli.ts" "$@"

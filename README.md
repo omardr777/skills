@@ -6,6 +6,12 @@ Each subfolder is one skill. Drop it into `~/.claude/skills/` and restart Claude
 
 ## Skills in this repo
 
+### [factory](./factory)
+
+A software factory with memory. It takes a task (a prompt, a Linear issue or a GitHub issue) and runs it through context → spec → build → gate → parallel review (code, QA, security) in a fix loop. It then merges the change or hands it to a human with a visual change report. A retro step after every job writes lessons, conventions and decisions to a per-project memory. That memory is recalled by file path and full-text search for later jobs.
+
+Requires [Bun](https://bun.sh) and, for PRs, an authenticated `gh` CLI. Run `/factory init` once per repo, then `/factory "<task>"` or `/factory LIN-123`. Run `factory dashboard` to open a local web page that shows jobs and memory.
+
 ### [interactive-slides](./interactive-slides)
 
 Build a single-file interactive HTML slide deck (Plotly / D3 / Chart.js) for a project, dataset, paper, or topic. Runs a relentless interview first via `AskUserQuestion`, then writes one self-contained `slides.html`. Supports Arabic/RTL, optional KaTeX math, optional headless-Chrome verification.

@@ -1,0 +1,67 @@
+# Pipeline
+
+## Stages
+
+```
+context → spec → build → gate → review ⟲ (fix, at most max_rounds) → decide → retro → report → merged | needs-human | rejected | needs-info
+```
+
+The CLI runs the gate inside `complete` after a build. You cannot remove the gate, decide, retro or report stages.
+
+## Agent files
+
+Each repo has its own editable copies in `.factory/agents/<name>.md`. The CLI falls back to the copies in this skill's `agents/` directory.
+
+```markdown
+---
+role: performance
+model: sonnet                 # or {low: haiku, medium: sonnet, high: opus}, picked by job risk
+output: round-{{round}}/review-perf.md
+when:                         # "always", or any one of these matching
+  surfaces: [perf]            # from the SURFACES line in spec.md
+  paths: ["src/lists/**"]     # matched against the branch's changed files
+  risk: ">=medium"
+---
+Prompt body. Available variables: {{job}} {{job_dir}} {{worktree}} {{branch}} {{base_sha}}
+{{round}} {{round_dir}} {{output}} {{factory}} {{changed_files}} {{fix_files}} {{outcome}}
+```
+
+What the CLI expects as each output's first line:
+
+| Agent | First line |
+|---|---|
+| spec | `DECISION: ACCEPT\|NEEDS-INFO\|REJECT`, followed by `RISK:` and `SURFACES:` lines |
+| builder | `STATUS: READY\|BLOCKED` |
+| reviewer | `VERDICT: PASS\|CHANGES` |
+| approver | `APPROVE\|ESCALATE`, followed by a `REASON:` line |
+| retro | a JSON file `{summary, ops}` (format in references/memory.md) |
+
+Any agent can add a `USED: <memory ids>` line. The CLI logs it, and the report shows which recalled memories were actually used.
+
+## Add a reviewer
+
+1. Copy `.factory/agents/reviewer-code.md` to `reviewer-<x>.md`.
+2. Change its role, its checks, its `output` (`round-{{round}}/review-<x>.md`) and its `when` rule.
+3. Add `reviewer-<x>` to `reviewers:` in `.factory/config.yaml`.
+
+## Hooks
+
+To run extra agents between stages, add them to `config.yaml`:
+
+```yaml
+hooks:
+  - {after: build, agent: docs-writer}   # runs before the reviewers
+```
+
+## Config
+
+These keys live in `.factory/config.yaml`:
+
+- `gate.commands` — the repo's checks. They run in the job's worktree, and the branch cannot change them.
+- `max_rounds` — fix rounds allowed before the job goes to a human.
+- `auto_merge` — off by default.
+- `merge_method`.
+- `escalate_paths` — a diff that touches these always goes to a human.
+- `protected_paths` — the gate fails if the branch modifies these.
+- `recall` — token budgets for recalled memory.
+- `linear.statuses` — Linear status names.
