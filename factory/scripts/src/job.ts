@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, writeFileSync, appendFileSync, rmSync } from "node:fs";
-import { join, basename } from "node:path";
+import { join, basename, dirname } from "node:path";
 import { loadConfig, type Config } from "./config";
 import {
   anyGlob, die, ensureDir, git, now, parseDoc, readJson, readText, renderDoc, repoRoot, requireFactory, sh, shell, slug, SKILL_DIR,
-  withLock, writeJson, writeAtomic,
+  SKILLS_HOME, withLock, writeJson, writeAtomic,
 } from "./util";
 import { formatRecall, logRecall, recall, writeOps, memHead, type MemOp, applyOps, commitMemory } from "./mem";
 import { renderReport } from "./report";
@@ -181,6 +181,8 @@ export interface AgentDef {
   output: string;
   when?: "always" | "never" | { paths?: string[]; surfaces?: string[]; risk?: string };
   description?: string;
+  /** Skills this agent must apply. The factory puts them in its prompt and checks its SKILLS: line. */
+  skills: string[];
   body: string;
 }
 
@@ -191,7 +193,7 @@ export function loadAgent(fdir: string, name: string, risk?: string): AgentDef {
   const d = parseDoc<any>(readText(file));
   let model = d.meta.model ?? "sonnet";
   if (typeof model === "object") model = model[risk ?? "medium"] ?? model.medium ?? "sonnet";
-  return { name, role: d.meta.role ?? name, model, output: d.meta.output ?? `${name}.md`, when: d.meta.when, description: d.meta.description, body: d.body };
+  return { name, role: d.meta.role ?? name, model, output: d.meta.output ?? `${name}.md`, when: d.meta.when, description: d.meta.description, skills: (d.meta.skills ?? []).map(String), body: d.body };
 }
 
 const RISK = { low: 0, medium: 1, high: 2 } as Record<string, number>;
@@ -229,10 +231,10 @@ interface AgentRun {
   prompt: string;
 }
 
-function compose(fdir: string, j: Job, a: AgentDef, extra: { vars?: Record<string, string>; memory?: string } = {}): AgentRun {
+export function compose(fdir: string, j: Job, a: AgentDef, extra: { vars?: Record<string, string>; memory?: string } = {}): AgentRun {
   const jd = jobDir(fdir, j.id);
   const vars: Record<string, string> = {
-    job: j.id, job_dir: jd, worktree: j.worktree ?? "(not created yet)", branch: j.branch ?? "", round: String(j.round),
+    job: j.id, job_dir: jd, repo: dirname(fdir), worktree: j.worktree ?? "(not created yet)", branch: j.branch ?? "", round: String(j.round),
     round_dir: join(jd, `round-${j.round}`), factory: FACTORY_BIN, base: j.base ?? "", base_sha: j.base_sha ?? "", risk: j.risk ?? "unknown",
     outcome: j.outcome ?? "", ...extra.vars,
   };
@@ -246,8 +248,31 @@ function compose(fdir: string, j: Job, a: AgentDef, extra: { vars?: Record<strin
     `Your output file: ${output}`,
     "",
   ].filter((x) => x !== "").join("\n");
-  const prompt = [header, "", fill(a.body).trim(), extra.memory ? `\n${extra.memory}` : ""].join("\n");
+  const prompt = skillsSection(a) + [header, "", fill(a.body).trim(), extra.memory ? `\n${extra.memory}` : ""].join("\n");
   return { agent: a.name, name: `${a.name}-${j.id}`, model: a.model, output, prompt };
+}
+
+/** The agent's skills, embedded so they are in its context whether or not it opens a file. */
+function skillsSection(a: AgentDef): string {
+  if (!a.skills.length) return "";
+  const parts = a.skills.map((name) => {
+    const file = join(SKILLS_HOME, name, "SKILL.md");
+    const text = existsSync(file)
+      ? `Skill folder: ${join(SKILLS_HOME, name)}\n\n${parseDoc(readText(file)).body.trim()}`
+      : `Built-in skill: invoke it with the Skill tool (\`skill: "${name}"\`) at the step your role names.`;
+    return `### Skill: ${name}\n${text}`;
+  });
+  return [
+    "## Your skills (required)",
+    "These skills are part of your job. Apply each one as your role below says (implement mode, review mode, and so on).",
+    `When you finish, your output file must contain one line \`SKILLS: <names>\` right after its first line, listing each of these skills you applied: ${a.skills.join(", ")}.`,
+    "",
+    parts.join("\n\n"),
+    "",
+    "## Your role",
+    "",
+    "",
+  ].join("\n");
 }
 
 function recallFor(fdir: string, j: Job, agent: string, o: { text?: string; paths?: string[]; tags?: string[]; budget: number; types?: any[] }) {
@@ -288,13 +313,11 @@ export function step(id: string) {
             .map((f) => join(prev, f))
         : [];
       const fb = readdirSync(jd).filter((f) => /^feedback-\d+\.md$/.test(f)).map((f) => join(jd, f));
+      const fix_files = [...fixFiles, ...fb].map((f) => `- ${f}`).join("\n") || "(none: first round)";
       const files = changedFiles(j);
       const memory = j.round > 1 && files.length ? recallFor(fdir, j, a.name, { paths: files, budget: cfg.recall.reviewer_budget, types: ["convention", "lesson"] }) : undefined;
       roundDir(fdir, j);
-      phases.push({
-        parallel: false,
-        agents: [compose(fdir, j, a, { memory, vars: { fix_files: [...fixFiles, ...fb].map((f) => `- ${f}`).join("\n") || "(none: first round)" } })],
-      });
+      phases.push({ parallel: false, agents: [compose(fdir, j, a, { memory, vars: { fix_files, commit_rules: describeCommitRules(cfg) } })] });
       break;
     }
     case "review": {
@@ -349,6 +372,16 @@ function firstLine(p: string): string {
 function field(text: string, key: string): string | undefined {
   return text.match(new RegExp(`^${key}:\\s*(.+)$`, "mi"))?.[1]?.trim();
 }
+/** Dies unless the output's SKILLS: line names every skill the agent declares. */
+function requireSkills(a: AgentDef, j: Job, file: string) {
+  if (!a.skills.length) return;
+  const line = field(readText(file), "SKILLS");
+  const listed = new Set((line ?? "").toLowerCase().split(/[^a-z0-9_-]+/));
+  const missing = a.skills.filter((s) => !listed.has(s.toLowerCase()));
+  if (!missing.length) return;
+  const why = line === undefined ? `${basename(file)} has no SKILLS: line` : `${a.name} did not apply skills: ${missing.join(", ")}`;
+  die(`${why}. Re-run ${a.name}-${j.id} (its prompt lists them: ${a.skills.join(", ")}).`);
+}
 function recordUsed(j: Job, agent: string, file: string) {
   const ids = [...readText(file).matchAll(/^USED:\s*(.+)$/gim)].flatMap((m) => m[1].split(/[,\s]+/)).filter((x) => /^[A-Z]+-\d+$|^MAP$/.test(x));
   if (ids.length) j.used[agent] = [...new Set([...(j.used[agent] ?? []), ...ids])];
@@ -367,6 +400,7 @@ export function complete(id: string) {
       case "context": {
         const f = join(jd, "context.md");
         firstLine(f);
+        requireSkills(loadAgent(fdir, "context"), j, f);
         recordUsed(j, "context", f);
         move(j, "spec");
         break;
@@ -377,6 +411,7 @@ export function complete(id: string) {
         const decision = (field(text, "DECISION") ?? firstLine(f)).toUpperCase();
         j.risk = (field(text, "RISK")?.toLowerCase() as Job["risk"]) ?? "medium";
         j.surfaces = (field(text, "SURFACES") ?? "").toLowerCase().split(/[,\s]+/).filter((s) => s && s !== "none");
+        requireSkills(loadAgent(fdir, "spec"), j, f);
         recordUsed(j, "spec", f);
         if (decision.includes("ACCEPT")) {
           createWorktree(root, cfg, j);
@@ -404,6 +439,7 @@ export function complete(id: string) {
           break;
         }
         if (!status.includes("READY")) die(`build.md must start with 'STATUS: READY|BLOCKED', got: ${status}`);
+        requireSkills(loadAgent(fdir, "builder", j.risk), j, bf);
         const gate = runGate(fdir, cfg, j, rd);
         res.gate = gate.pass ? "PASS" : "FAIL";
         pushAndPr(root, cfg, j, res);
@@ -423,9 +459,12 @@ export function complete(id: string) {
         const files = readdirSync(rd).filter((f) => /^review-.+\.md$/.test(f));
         if (!files.length) die(`no review-*.md files in ${rd}`);
         const verdicts: Record<string, string> = {};
+        const reviewerByOutput = new Map(cfg.reviewers.map((n) => loadAgent(fdir, n, j.risk)).map((a) => [basename(a.output), a]));
         for (const f of files) {
           const v = (field(readText(join(rd, f)), "VERDICT") ?? firstLine(join(rd, f))).toUpperCase();
           if (!/PASS|CHANGES/.test(v)) die(`${f}: first line must be 'VERDICT: PASS|CHANGES' (got: ${v})`);
+          const reviewer = reviewerByOutput.get(f);
+          if (reviewer) requireSkills(reviewer, j, join(rd, f));
           verdicts[f.replace(/^review-|\.md$/g, "")] = v.includes("CHANGES") ? "CHANGES" : "PASS";
           recordUsed(j, f.replace(/\.md$/, ""), join(rd, f));
         }
@@ -444,6 +483,7 @@ export function complete(id: string) {
       case "decide": {
         const f = join(jd, "decision.md");
         const d = firstLine(f).toUpperCase();
+        requireSkills(loadAgent(fdir, "approver"), j, f);
         recordUsed(j, "approver", f);
         const files = changedFiles(j);
         const hard = anyGlob(cfg.escalate_paths, files);
@@ -483,6 +523,9 @@ export function complete(id: string) {
       case "report": {
         const f = join(jd, "report.md");
         firstLine(f);
+        requireSkills(loadAgent(fdir, "reporter"), j, f);
+        // The SKILLS: line is for the factory; keep it off the PR comment and the HTML report.
+        writeAtomic(f, readText(f).replace(/^SKILLS:.*\n?/im, ""));
         res.report_html = renderReport(fdir, j);
         return { ...res, ...finish(root, fdir, cfg, j) };
       }
@@ -527,7 +570,13 @@ export function runGate(fdir: string, cfg: Config, j: Job, rd: string, label = "
   const dirty = git(["status", "--porcelain"], wt).out;
   if (dirty) {
     pass = false;
-    lines.push(`- FAIL uncommitted changes (commit your work):\n\`\`\`\n${dirty.slice(0, 1500)}\n\`\`\``);
+    lines.push(`- FAIL uncommitted changes (the builder must commit everything with the commit skill):\n\`\`\`\n${dirty.slice(0, 1500)}\n\`\`\``);
+  }
+  const bad = cfg.commit_rules ? commitViolations(cfg.commit_rules, j, wt) : [];
+  if (bad.length) {
+    pass = false;
+    lines.push(...bad.map((b) => `- FAIL commit message ${b}`));
+    lines.push(`  Fix: rewrite the job's commits with the commit skill (git reset --soft ${j.base_sha}, then recommit).`);
   }
   const files = changedFiles(j);
   const prot = anyGlob(cfg.protected_paths, files);
@@ -551,17 +600,88 @@ export function runGate(fdir: string, cfg: Config, j: Job, rd: string, label = "
   return { pass, summary: lines };
 }
 
+type CommitRules = NonNullable<Config["commit_rules"]>;
+
+/** One line per broken rule, for the job's own commits (merges and commits already on the base are skipped). */
+function commitViolations(rules: CommitRules, j: Job, wt: string): string[] {
+  const range = ["--no-merges", "HEAD", `^${j.base_sha}`];
+  if (git(["rev-parse", "-q", "--verify", `origin/${j.base}`], wt).code === 0) range.push(`^origin/${j.base}`);
+  const out: string[] = [];
+  for (const rec of git(["log", "--format=%h%x00%B%x1e", ...range], wt).out.split("\x1e")) {
+    if (!rec.trim()) continue;
+    const [sha, raw] = rec.trim().split("\x00");
+    const msg = raw.trim();
+    const subject = msg.split("\n")[0];
+    const who = `${sha} "${subject}"`;
+    if (rules.subject_pattern && !new RegExp(rules.subject_pattern).test(subject)) out.push(`${who}: subject does not match \`${rules.subject_pattern}\``);
+    for (const ch of rules.forbid ?? []) if (msg.includes(ch)) out.push(`${who}: contains forbidden "${ch}"`);
+    if (rules.trailer && !msg.split("\n").some((l) => l.startsWith(rules.trailer!))) out.push(`${who}: missing a line starting with "${rules.trailer}"`);
+  }
+  return out;
+}
+
+/** The commit rules in one line, for the builder prompt. */
+function describeCommitRules(cfg: Config): string {
+  const r = cfg.commit_rules;
+  if (!r) return "none beyond the repo's convention";
+  return [
+    r.subject_pattern && `the subject matches the regex \`${r.subject_pattern}\``,
+    r.forbid?.length && `the message never contains ${r.forbid.map((c) => `"${c}"`).join(" or ")}`,
+    r.trailer && `every commit has a line starting with "${r.trailer}"`,
+  ].filter(Boolean).join("; ");
+}
+
+function specSummary(fdir: string, j: Job): string {
+  const spec = readText(join(jobDir(fdir, j.id), "spec.md"));
+  return spec.match(/## Summary\n([\s\S]*?)(\n## |$)/)?.[1]?.trim() ?? "";
+}
+
+/** Task branch mode: jobs land on base_branch; a human merges base_branch into pr_into. */
+const taskMode = (cfg: Config) => cfg.base_branch !== cfg.pr_into;
+
+/** Task branch mode: fast-forward the task branch to the job branch. Never forces. */
+function pushToTask(root: string, cfg: Config, j: Job): { ok: boolean; error?: string } {
+  if (!hasRemote(root) || !j.branch) return { ok: false, error: `no remote or job branch; put the job's commits on ${cfg.base_branch} yourself` };
+  git(["fetch", "-q", "origin", cfg.base_branch], root);
+  const p = git(["push", "-q", "origin", `${j.branch}:${cfg.base_branch}`], root);
+  if (p.code !== 0) return { ok: false, error: `task branch ${cfg.base_branch} moved since the job started; rebase the job's commits onto origin/${cfg.base_branch} (${p.err.split("\n").find((l) => l.includes("rejected"))?.trim() ?? p.err})` };
+  return { ok: true };
+}
+
+function onTaskBranch(root: string, cfg: Config, j: Job): boolean {
+  if (!hasRemote(root) || !j.branch) return false;
+  git(["fetch", "-q", "origin", cfg.base_branch], root);
+  return git(["merge-base", "--is-ancestor", j.branch, `origin/${cfg.base_branch}`], root).code === 0;
+}
+
+/** Task branch mode: reuse or open the one draft PR base_branch -> pr_into, then comment the job report on it. Never merges or closes it. */
+function taskPr(root: string, fdir: string, cfg: Config, j: Job): string | undefined {
+  const l = sh(["gh", "pr", "list", "--head", cfg.base_branch, "--base", cfg.pr_into, "--state", "open", "--json", "number,url"], { cwd: root });
+  if (l.code !== 0) return `gh pr list failed: ${l.err}`;
+  let pr = (JSON.parse(l.out || "[]") as { number: number; url: string }[])[0];
+  if (!pr) {
+    const body = `This PR collects the factory work on \`${cfg.base_branch}\`. A human reviews and merges it; the factory never does.\n\nFirst job #${j.id}: ${j.title}\n\n${specSummary(fdir, j)}`;
+    const r = sh(["gh", "pr", "create", "--draft", "--base", cfg.pr_into, "--head", cfg.base_branch, "--title", j.title, "--body-file", "-"], { cwd: root, input: body });
+    if (r.code !== 0) return `gh pr create failed: ${r.err}`;
+    const url = r.out.split("\n").pop() ?? "";
+    pr = { number: Number(url.match(/\/pull\/(\d+)/)?.[1]), url };
+  }
+  j.pr = pr.number || undefined;
+  j.pr_url = pr.url;
+  if (j.pr) sh(["gh", "pr", "comment", String(j.pr), "--body-file", join(jobDir(fdir, j.id), "report.md")], { cwd: root });
+}
+
 function pushAndPr(root: string, cfg: Config, j: Job, res: Record<string, unknown>) {
-  if (!hasRemote(root) || !j.worktree) return;
-  const p = git(["push", "-q", "-u", "origin", j.branch!], j.worktree);
+  if (taskMode(cfg) || !hasRemote(root) || !j.worktree) return;
+  // The job branch is the factory's own; the builder may rewrite it on a commit-message fix round.
+  const p = git(["push", "-q", "--force-with-lease", "-u", "origin", j.branch!], j.worktree);
   if (p.code !== 0) {
     res.push_error = p.err;
     return;
   }
   if (j.pr) return;
   const fdir = requireFactory(root);
-  const spec = readText(join(jobDir(fdir, j.id), "spec.md"));
-  const summary = spec.match(/## Summary\n([\s\S]*?)(\n## |$)/)?.[1]?.trim() ?? "";
+  const summary = specSummary(fdir, j);
   const link = j.source === "github" ? `Closes #${j.ref}` : j.source === "linear" ? `Linear: ${j.ref}` : "";
   const body = `Factory job #${j.id}. ${link}\n\n${summary}\n\n_Opened by the software factory. Draft until the factory finishes._`;
   const r = sh(["gh", "pr", "create", "--draft", "--base", cfg.base_branch, "--head", j.branch!, "--title", j.title, "--body-file", "-"], { cwd: j.worktree, input: body });
@@ -627,7 +747,8 @@ function finish(root: string, fdir: string, cfg: Config, j: Job) {
   const report = join(jd, "report.md");
   const res: Record<string, unknown> = {};
   let notify: Notify | undefined;
-  if (j.outcome === "approve" && cfg.auto_merge) {
+  const task = taskMode(cfg);
+  if (j.outcome === "approve" && cfg.auto_merge && !task) {
     const m = mergeJob(root, fdir, cfg, j);
     if (m.ok) {
       move(j, "merged");
@@ -641,15 +762,28 @@ function finish(root: string, fdir: string, cfg: Config, j: Job) {
   }
   if (j.stage === "report") {
     if (j.outcome === "approve" || j.outcome === "escalate") {
+      // Only work that passed the gate and every reviewer reaches the task branch. A job that
+      // escalated before the decide stage (builder blocked, gate failing, changes still
+      // requested) stays local until feedback fixes it.
+      const lastStep = [...j.history].reverse().find((h) => ["build", "review", "decide"].includes(h.stage))?.stage;
+      if (task && lastStep !== "decide") {
+        j.outcome_reason = [j.outcome_reason, `not put on ${cfg.base_branch}: it did not pass the gate and review`].filter(Boolean).join("; ");
+      } else if (task) {
+        const p = pushToTask(root, cfg, j);
+        if (p.ok) {
+          const e = taskPr(root, fdir, cfg, j);
+          if (e) res.pr_error = e;
+        } else j.outcome_reason = [j.outcome_reason, p.error].filter(Boolean).join("; ");
+      }
       move(j, "needs-human", j.outcome_reason);
-      if (j.pr) {
+      if (j.pr && !task) {
         sh(["gh", "pr", "ready", String(j.pr)], { cwd: j.worktree ?? root });
         sh(["gh", "pr", "comment", String(j.pr), "--body-file", report], { cwd: j.worktree ?? root });
       }
       notify = notifyFor(j, cfg, "needs_human", `Needs human review${j.outcome_reason ? `: ${j.outcome_reason}` : " (auto-merge is off)"}. ${j.pr_url ?? ""}`, report);
     } else if (j.outcome === "reject") {
       move(j, "rejected", j.outcome_reason);
-      if (j.pr) sh(["gh", "pr", "close", String(j.pr), "--delete-branch", "--comment", `Rejected: ${j.outcome_reason ?? ""}`], { cwd: root });
+      if (j.pr && !task) sh(["gh", "pr", "close", String(j.pr), "--delete-branch", "--comment", `Rejected: ${j.outcome_reason ?? ""}`], { cwd: root });
       cleanup(root, j);
       notify = notifyFor(j, cfg, "rejected", `Rejected: ${j.outcome_reason ?? ""}`, report);
     } else if (j.outcome === "needs-info") {
@@ -669,6 +803,19 @@ export function approve(id: string) {
   const cfg = loadConfig(fdir);
   return mutate(fdir, id, (j) => {
     if (j.stage !== "needs-human") die(`job ${j.id} is ${j.stage}, not needs-human`);
+    if (taskMode(cfg)) {
+      if (!onTaskBranch(root, cfg, j)) {
+        const p = pushToTask(root, cfg, j);
+        if (!p.ok) die(`cannot approve job ${j.id}: ${p.error}`);
+        const e = taskPr(root, fdir, cfg, j);
+        if (e) die(`job ${j.id} is on ${cfg.base_branch}, but ${e}`);
+      }
+      move(j, "merged", `on ${cfg.base_branch}; PR into ${cfg.pr_into} stays open for the human`);
+      const promoted = applyDeferred(fdir, j);
+      cleanup(root, j);
+      writeHistory(fdir, j, "merged");
+      return { job: j.id, to: "merged", pr: j.pr_url, memory_promoted: promoted, notify: deliver(root, notifyFor(j, cfg, "done", `On ${cfg.base_branch}; waiting for the human on ${j.pr_url ?? `the PR into ${cfg.pr_into}`}.`)) };
+    }
     const m = mergeJob(root, fdir, cfg, j);
     if (!m.ok) die(m.error!);
     move(j, "merged", "approved by human");
@@ -753,11 +900,13 @@ export function sync() {
 export function cancel(id: string) {
   const root = repoRoot();
   const fdir = requireFactory(root);
+  const cfg = loadConfig(fdir);
   return mutate(fdir, id, (j) => {
     if (j.stage === "merged" || j.stage === "rejected") die(`job ${j.id} already ${j.stage}`);
     j.stage = "rejected";
     j.history.push({ at: now(), stage: "rejected", note: "cancelled" });
-    if (j.pr) sh(["gh", "pr", "close", String(j.pr), "--delete-branch"], { cwd: root });
+    // In task branch mode the PR is shared by the whole task: never close it.
+    if (j.pr && !taskMode(cfg)) sh(["gh", "pr", "close", String(j.pr), "--delete-branch"], { cwd: root });
     cleanup(root, j);
     return { job: j.id, to: "rejected" };
   });

@@ -32,7 +32,7 @@ Per repo, everything lives in the gitignored `.factory/` directory: `config.yaml
 | `/factory #42` | `$F job new --source github --ref 42`, then **Run loop** |
 | `/factory run` | `$F job sync`, then **Run loop** over `$F next` |
 | `/factory status` | `$F job list`, and offer the dashboard |
-| `/factory approve 12` | `$F job approve 12` (merges) |
+| `/factory approve 12` | `$F job approve 12` (merges; in task branch mode it only marks the job done) |
 | `/factory feedback 12 "<text>"` | `$F job feedback 12 --body "<text>"`, then **Run loop** |
 | `/factory reject 12 "<why>"` | `$F job reject 12 --reason "<why>"`, then **Run loop** |
 | `/factory remember "<text>"` | `$F mem add --type lesson --title "…" --body "…" --paths "…"` |
@@ -48,6 +48,8 @@ Repeat for each job until `$F next` returns an empty list:
 - [ ] For each phase in order, spawn every agent with the **Agent** tool: `subagent_type: "general-purpose"`, `model` and `prompt` exactly as given, `description` set to `name`. When `parallel` is true, spawn them all in one message. Wait for all of them.
 - [ ] `$F complete <id>`. If it reports a malformed output file, send the error to that agent, have it fix the file, and retry.
 - [ ] If the result contains `notify`, deliver it (see **Reporters**).
+
+The builder commits its own work with the `commit` skill. If `.factory/config.yaml` sets `commit_rules`, the gate also checks every job commit message. Agent prompts embed the skills their agent file lists, and `complete` fails when an output's `SKILLS:` line misses one: re-run that agent.
 
 Read only the agents' one-line replies and the CLI JSON, never the full job files. In a builder fix round, you may `SendMessage` the previous builder instead of spawning a new one. Either way works, because each prompt is self-contained.
 
@@ -74,6 +76,7 @@ When human feedback arrives on Linear or the PR, run `/factory feedback <id> "<t
 
 - The repo's own rules (CLAUDE.md, AGENTS.md, CONTRIBUTING, CI) override generic practice.
 - Never merge yourself. Only `$F complete` (when `auto_merge` is true) and `$F job approve` merge.
+- **Task branch mode** (`base_branch` differs from `pr_into`, e.g. `base_branch: feat/seo`, `pr_into: main`): job branches stay local. A finished job's commits are fast-forwarded onto `base_branch` once they passed the gate and every reviewer (a job escalated before that stays local), and the CLI opens or reuses one draft PR `base_branch -> pr_into` and comments the report there. The factory never merges, closes or marks ready that PR and never deletes the task branch; the human merges it. `auto_merge` is ignored. If the push is rejected because the task branch moved, the job stays `needs-human` and its commits need rebasing.
 - Never skip the gate. Never edit `.factory/runs/*/job.json` by hand.
 - Never put secrets in prompts or memory.
 

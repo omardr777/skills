@@ -3,10 +3,14 @@ import { readText, requireFactory } from "./util";
 
 export interface Config {
   base_branch: string;
+  /** Branch the human merges into. When it differs from base_branch (task branch mode), jobs land on base_branch and one draft PR base_branch -> pr_into collects them. */
+  pr_into: string;
   max_rounds: number;
   auto_merge: boolean;
   merge_method: "squash" | "merge" | "rebase";
   gate: { commands: string[]; timeout_minutes?: number };
+  /** Optional commit message rules the gate checks on every job commit. Unset means no check. */
+  commit_rules?: { subject_pattern?: string; forbid?: string[]; trailer?: string };
   /** Diff touching these always escalates to a human. */
   escalate_paths: string[];
   /** Branch may never modify these (gate fails). */
@@ -21,6 +25,7 @@ export interface Config {
 
 export const DEFAULT_CONFIG: Config = {
   base_branch: "main",
+  pr_into: "main",
   max_rounds: 3,
   auto_merge: false,
   merge_method: "squash",

@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 
 export const SKILL_DIR = resolve(import.meta.dir, "../..");
 export const HOME_FACTORY = join(homedir(), ".factory");
+/** Where installed skills live (`<name>/SKILL.md`); agent files name them in `skills:`. */
+export const SKILLS_HOME = join(homedir(), ".claude", "skills");
 
 export class FactoryError extends Error {}
 export function die(msg: string): never {
