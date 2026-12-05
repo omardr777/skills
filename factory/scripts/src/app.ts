@@ -113,17 +113,38 @@ export function stopAllApps(cfg: Config, jd: string, jobId: string) {
 export function browserSection(cfg: Config, factoryBin: string, jobId: string, role: string, roundDir: string): string {
   if (!cfg.app?.dev_command)
     return "No dev server is configured (`app.dev_command` in .factory/config.yaml), so do not try to run the app. Review the code and component tests, and add: `NOT-VERIFIED: UI not driven in a browser - no app.dev_command configured`.";
-  if (!hasAgentBrowser())
-    return "The `agent-browser` CLI is not installed, so do not try to drive a browser. Review the code and component tests, and add: `NOT-VERIFIED: UI not driven in a browser - agent-browser not installed`.";
-  const s = browserSession(jobId, role);
   const shots = ensureDir(join(roundDir, "shots"));
+  const start = `\`${factoryBin} app start ${jobId} --role ${role}\` starts the dev server in the worktree on this job's own port and prints its \`url\`. Never start a server yourself, and never kill processes by name.`;
+  const stop = `\`${factoryBin} app stop ${jobId} --role ${role}\``;
+  const shotNames = `\`${shots}/\` as \`${role}-<screen>-desktop.png\` and \`${role}-<screen>-phone.png\``;
+  const safety =
+    "Never sign in to real accounts, submit forms that reach real services, or make purchases. If the app fails to start or a screen needs a login or data you do not have, write `NOT-VERIFIED: <screen> - <why>` and review the code instead. That is the environment, not a reason for CHANGES.";
+
+  if (hasAgentBrowser()) {
+    const s = browserSession(jobId, role);
+    return [
+      "Drive the real app with the `agent-browser` CLI (run `agent-browser skills get core` first if you need its command reference):",
+      `1. ${start}`,
+      `2. Always pass \`--session ${s}\`. \`agent-browser --session ${s} open <url>/<page>\`, then \`snapshot -i\` lists elements with refs (@e1...). Click or fill by ref. Take a new snapshot after every navigation or DOM change: old refs go stale.`,
+      `3. Screenshot every changed screen into ${shotNames} (set the viewport before each, see \`agent-browser set --help\`). The report shows them.`,
+      `4. Check \`agent-browser --session ${s} errors\` and \`console\` on each screen. A new error caused by this change is a finding.`,
+      `5. Finish with ${stop} (it also closes the browser session), even when something failed.`,
+      safety,
+    ].join("\n");
+  }
+
+  // Other browser tools (Claude in Chrome, a desktop browser pane, a Playwright MCP) are one browser shared by every
+  // agent, often the user's own and signed in. Only one reviewer per job drives it, so parallel reviewers never collide.
+  const driver = cfg.reviewers.includes("reviewer-ui") ? "ui" : "qa";
+  if (role !== driver)
+    return `The ${driver} reviewer drives the app in a browser for this job. Verify UI criteria from tests and code, and leave screen checks to it (no NOT-VERIFIED line needed for them).`;
   return [
-    "Drive the real app with the `agent-browser` CLI (run `agent-browser skills get core` first if you need its command reference):",
-    `1. \`${factoryBin} app start ${jobId} --role ${role}\` starts the dev server in the worktree on this job's own port and prints its \`url\`. Never start a server yourself, and never kill processes by name.`,
-    `2. Always pass \`--session ${s}\`. \`agent-browser --session ${s} open <url>/<page>\`, then \`snapshot -i\` lists elements with refs (@e1...). Click or fill by ref. Take a new snapshot after every navigation or DOM change: old refs go stale.`,
-    `3. Screenshot every changed screen into \`${shots}/\` as \`${role}-<screen>-desktop.png\` and \`${role}-<screen>-phone.png\` (set the viewport before each, see \`agent-browser set --help\`). The report shows them.`,
-    `4. Check \`agent-browser --session ${s} errors\` and \`console\` on each screen. A new error caused by this change is a finding.`,
-    `5. Finish with \`${factoryBin} app stop ${jobId} --role ${role}\` (it also closes the browser session), even when something failed.`,
-    "Never sign in to real accounts, submit forms that reach real services, or make purchases. If the app fails to start or a screen needs a login or data you do not have, write `NOT-VERIFIED: <screen> - <why>` and review the code instead. That is the environment, not a reason for CHANGES.",
+    "Drive the real app with a browser tool you have (for example Claude in Chrome, a built-in browser pane, or a Playwright MCP). If you have none, review the code instead and add: `NOT-VERIFIED: UI not driven in a browser - no browser tool`.",
+    `1. ${start}`,
+    "2. Open the url in a new tab or window of your own. Never read, use or close tabs that were already open: this may be the user's own browser.",
+    `3. Check every changed screen at desktop and phone width. If your tool can save screenshots, save them into ${shotNames}; the report shows them. Otherwise describe what you saw.`,
+    "4. Check the console for errors if your tool shows it. A new error caused by this change is a finding.",
+    `5. Close the tabs you opened and finish with ${stop}, even when something failed.`,
+    safety,
   ].join("\n");
 }

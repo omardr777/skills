@@ -97,7 +97,8 @@ With `app.dev_command` set and the `agent-browser` CLI installed (`npm install -
 - `factory app start ID --role ui|qa|builder` runs `dev_command` in the job worktree on a port unique to the job and role (`{{port}}` and `$PORT` are set), waits until `url` answers, and prints it. `factory app stop` kills that process group and whatever still listens on that port, never by name. `complete` and the end of a job stop anything left running.
 - Each role uses its own browser session (`job-<id>-<role>`), so parallel reviewers never share a browser.
 - Screenshots go to `round-N/shots/<role>-<screen>-desktop|phone.png`; the report shows them.
-- No dev command or no `agent-browser`: the block tells the agent to review the code and write a `NOT-VERIFIED` line instead. They never sign in or submit real forms.
+- Without `agent-browser`, the agents use a browser tool they have (Claude in Chrome, a built-in browser pane, a Playwright MCP). That browser is shared and may be the user's own, so only one reviewer drives it (`reviewer-ui` if enabled, else QA), in tabs it opens itself.
+- No dev command, or no browser tool at all: the agent reviews the code and writes a `NOT-VERIFIED` line. Agents never sign in or submit real forms.
 
 ## Cost
 
