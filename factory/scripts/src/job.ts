@@ -9,7 +9,9 @@ import { formatRecall, logRecall, recall, writeOps, memHead, type MemOp, applyOp
 import { renderReport } from "./report";
 
 export const ACTIVE_STAGES = ["queued", "context", "spec", "build", "review", "decide", "retro", "report"] as const;
-export const END_STAGES = ["merged", "needs-human", "rejected", "needs-info"] as const;
+export const END_STAGES = ["merged", "needs-human", "rejected", "cancelled", "needs-info"] as const;
+/** Stages where a job is finished for good. */
+export const CLOSED_STAGES: Stage[] = ["merged", "rejected", "cancelled"];
 export type Stage = (typeof ACTIVE_STAGES)[number] | (typeof END_STAGES)[number];
 export type Outcome = "approve" | "escalate" | "reject" | "needs-info";
 
@@ -27,6 +29,11 @@ export interface Job {
   surfaces?: string[];
   base?: string;
   base_sha?: string;
+  /** Per-job overrides of config base_branch / pr_into (job new --base / --pr-into). */
+  base_branch?: string;
+  pr_into?: string;
+  /** Things nobody could check (skipped tests, UI not driven, service down). Shown in the report; not an escalation reason. */
+  unverified?: string[];
   branch?: string;
   worktree?: string;
   pr?: number;
@@ -52,7 +59,13 @@ const TRANSITIONS: Record<Stage, Stage[]> = {
   "needs-info": ["spec", "rejected"],
   merged: [],
   rejected: [],
+  cancelled: [],
 };
+
+/** The config as seen by one job: its own base / PR target win over the repo defaults. */
+export function forJob(cfg: Config, j: Job): Config {
+  return { ...cfg, base_branch: j.base_branch ?? cfg.base_branch, pr_into: j.pr_into ?? cfg.pr_into };
+}
 
 export const FACTORY_BIN = join(SKILL_DIR, "scripts", "factory");
 
@@ -97,7 +110,7 @@ function move(j: Job, to: Stage, note?: string) {
 }
 
 // ---------------- create ----------------
-export function newJob(o: { source: Job["source"]; ref?: string; title?: string; body?: string }) {
+export function newJob(o: { source: Job["source"]; ref?: string; title?: string; body?: string; base?: string; prInto?: string }) {
   const root = repoRoot();
   const fdir = requireFactory(root);
   const cfg = loadConfig(fdir);
@@ -116,7 +129,8 @@ export function newJob(o: { source: Job["source"]; ref?: string; title?: string;
       .join("\n");
     body = `${iss.body ?? ""}\n\n${comments ? `### Comments\n${comments}` : ""}\n\nURL: ${iss.url}`;
   }
-  if (!title) title = body.split("\n")[0].slice(0, 80) || "untitled";
+  if (!title.trim() && !body.trim()) die("a job needs a task: --prompt TEXT, --body-file FILE, or --source github|linear --ref REF");
+  if (!title) title = body.split("\n")[0].slice(0, 80);
   if (!body.trim()) body = title;
 
   const id = withLock(join(runsDir(fdir), ".counter.lock"), () => {
@@ -143,7 +157,7 @@ export function newJob(o: { source: Job["source"]; ref?: string; title?: string;
   const j: Job = {
     id, source: o.source, ref: o.ref, title, stage: "queued", round: 0, round_limit: cfg.max_rounds,
     escalate_reasons: [], used: {}, history: [{ at: now(), stage: "queued" }], created: now(), updated: now(),
-    mem_start: memHead(fdir),
+    mem_start: memHead(fdir), base_branch: o.base, pr_into: o.prInto,
   };
   save(fdir, j);
   return { id, dir, notify: notifyFor(j, cfg, "started", `Factory picked this up as job #${id}.`) };
@@ -252,14 +266,22 @@ export function compose(fdir: string, j: Job, a: AgentDef, extra: { vars?: Recor
   return { agent: a.name, name: `${a.name}-${j.id}`, model: a.model, output, prompt };
 }
 
+/** Skills longer than this are not embedded; the agent loads them itself. */
+const SKILL_EMBED_MAX_LINES = 250;
+
 /** The agent's skills, embedded so they are in its context whether or not it opens a file. */
 function skillsSection(a: AgentDef): string {
   if (!a.skills.length) return "";
   const parts = a.skills.map((name) => {
     const file = join(SKILLS_HOME, name, "SKILL.md");
-    const text = existsSync(file)
-      ? `Skill folder: ${join(SKILLS_HOME, name)}\n\n${parseDoc(readText(file)).body.trim()}`
-      : `Built-in skill: invoke it with the Skill tool (\`skill: "${name}"\`) at the step your role names.`;
+    let text = `Built-in skill: invoke it with the Skill tool (\`skill: "${name}"\`) at the step your role names.`;
+    if (existsSync(file)) {
+      const doc = parseDoc<{ description?: string }>(readText(file));
+      const body = doc.body.trim();
+      text = body.split("\n").length <= SKILL_EMBED_MAX_LINES
+        ? `Skill folder: ${join(SKILLS_HOME, name)}\n\n${body}`
+        : `${doc.meta.description ?? ""}\n\nThis skill is long, so it is not copied here. Before you start, load it with the Skill tool (\`skill: "${name}"\`) or read ${file}, and follow it.`;
+    }
     return `### Skill: ${name}\n${text}`;
   });
   return [
@@ -338,7 +360,12 @@ export function step(id: string) {
       break;
     }
     case "decide": {
-      phases.push({ parallel: false, agents: [compose(fdir, j, loadAgent(fdir, "approver"), { vars: { escalate_reasons: j.escalate_reasons.map((r) => `- ${r}`).join("\n") || "(none)" } })] });
+      phases.push({
+        parallel: false,
+        agents: [compose(fdir, j, loadAgent(fdir, "approver"), {
+          vars: { escalate_reasons: j.escalate_reasons.map((r) => `- ${r}`).join("\n") || "(none)", not_verified: notVerified(cfg, j).map((r) => `- ${r}`).join("\n") || "(none)" },
+        })],
+      });
       break;
     }
     case "retro": {
@@ -382,6 +409,22 @@ function requireSkills(a: AgentDef, j: Job, file: string) {
   const why = line === undefined ? `${basename(file)} has no SKILLS: line` : `${a.name} did not apply skills: ${missing.join(", ")}`;
   die(`${why}. Re-run ${a.name}-${j.id} (its prompt lists them: ${a.skills.join(", ")}).`);
 }
+/** Collect `NOT-VERIFIED: <what> - <why>` lines an agent wrote. */
+function recordUnverified(j: Job, agent: string, file: string) {
+  const tag = ` (${agent})`;
+  const items = [...readText(file).matchAll(/^NOT-VERIFIED:\s*(.+)$/gim)].map((m) => `${m[1].trim()}${tag}`);
+  // The latest round replaces what the same agent reported before.
+  j.unverified = [...new Set([...(j.unverified ?? []).filter((x) => !x.endsWith(tag)), ...items])];
+}
+/** Everything nobody checked: configured gate skips plus what agents reported. */
+export function notVerified(cfg: Config, j: Job): string[] {
+  return [...(cfg.gate.skip ?? []).map((s) => `${s.what}: ${s.reason} (gate skip)`), ...(j.unverified ?? [])];
+}
+/** Drop lines the repo forbids in PR text (attribution footers and the like). */
+export function scrub(cfg: Config, text: string): string {
+  const forbid = cfg.pr_rules?.forbid ?? [];
+  return text.split("\n").filter((l) => !forbid.some((f) => l.toLowerCase().includes(f.toLowerCase()))).join("\n");
+}
 function recordUsed(j: Job, agent: string, file: string) {
   const ids = [...readText(file).matchAll(/^USED:\s*(.+)$/gim)].flatMap((m) => m[1].split(/[,\s]+/)).filter((x) => /^[A-Z]+-\d+$|^MAP$/.test(x));
   if (ids.length) j.used[agent] = [...new Set([...(j.used[agent] ?? []), ...ids])];
@@ -390,10 +433,11 @@ function recordUsed(j: Job, agent: string, file: string) {
 export function complete(id: string) {
   const root = repoRoot();
   const fdir = requireFactory(root);
-  const cfg = loadConfig(fdir);
+  const repoCfg = loadConfig(fdir);
   const jd = jobDir(fdir, String(Number(id)));
   return withLock(join(jd, ".lock"), () => {
     const j = loadJob(fdir, id);
+    const cfg = forJob(repoCfg, j);
     if (j.stage === "queued") move(j, "context");
     const res: Record<string, unknown> = { job: j.id, from: j.stage };
     switch (j.stage) {
@@ -432,6 +476,7 @@ export function complete(id: string) {
         const bf = join(rd, "build.md");
         const status = (field(readText(bf), "STATUS") ?? firstLine(bf)).toUpperCase();
         recordUsed(j, "builder", bf);
+        recordUnverified(j, "builder", bf);
         if (status.includes("BLOCKED")) {
           j.outcome = "escalate";
           j.outcome_reason = `builder blocked: ${field(readText(bf), "REASON") ?? "see build.md"}`;
@@ -467,6 +512,7 @@ export function complete(id: string) {
           if (reviewer) requireSkills(reviewer, j, join(rd, f));
           verdicts[f.replace(/^review-|\.md$/g, "")] = v.includes("CHANGES") ? "CHANGES" : "PASS";
           recordUsed(j, f.replace(/\.md$/, ""), join(rd, f));
+          recordUnverified(j, f.replace(/\.md$/, ""), join(rd, f));
         }
         res.verdicts = verdicts;
         if (Object.values(verdicts).every((v) => v === "PASS")) move(j, "decide");
@@ -525,7 +571,11 @@ export function complete(id: string) {
         firstLine(f);
         requireSkills(loadAgent(fdir, "reporter"), j, f);
         // The SKILLS: line is for the factory; keep it off the PR comment and the HTML report.
-        writeAtomic(f, readText(f).replace(/^SKILLS:.*\n?/im, ""));
+        let text = readText(f).replace(/^SKILLS:.*\n?/im, "");
+        const nv = notVerified(cfg, j);
+        if (nv.length && !/^## Not verified/m.test(text))
+          text = `${text.trimEnd()}\n\n## Not verified\nNobody could check these. Check them yourself before merging:\n${nv.map((x) => `- ${x}`).join("\n")}\n`;
+        writeAtomic(f, scrub(cfg, text));
         res.report_html = renderReport(fdir, j);
         return { ...res, ...finish(root, fdir, cfg, j) };
       }
@@ -661,7 +711,7 @@ function taskPr(root: string, fdir: string, cfg: Config, j: Job): string | undef
   let pr = (JSON.parse(l.out || "[]") as { number: number; url: string }[])[0];
   if (!pr) {
     const body = `This PR collects the factory work on \`${cfg.base_branch}\`. A human reviews and merges it; the factory never does.\n\nFirst job #${j.id}: ${j.title}\n\n${specSummary(fdir, j)}`;
-    const r = sh(["gh", "pr", "create", "--draft", "--base", cfg.pr_into, "--head", cfg.base_branch, "--title", j.title, "--body-file", "-"], { cwd: root, input: body });
+    const r = sh(["gh", "pr", "create", "--draft", "--base", cfg.pr_into, "--head", cfg.base_branch, "--title", j.title, "--body-file", "-"], { cwd: root, input: scrub(cfg, body) });
     if (r.code !== 0) return `gh pr create failed: ${r.err}`;
     const url = r.out.split("\n").pop() ?? "";
     pr = { number: Number(url.match(/\/pull\/(\d+)/)?.[1]), url };
@@ -684,7 +734,7 @@ function pushAndPr(root: string, cfg: Config, j: Job, res: Record<string, unknow
   const summary = specSummary(fdir, j);
   const link = j.source === "github" ? `Closes #${j.ref}` : j.source === "linear" ? `Linear: ${j.ref}` : "";
   const body = `Factory job #${j.id}. ${link}\n\n${summary}\n\n_Opened by the software factory. Draft until the factory finishes._`;
-  const r = sh(["gh", "pr", "create", "--draft", "--base", cfg.base_branch, "--head", j.branch!, "--title", j.title, "--body-file", "-"], { cwd: j.worktree, input: body });
+  const r = sh(["gh", "pr", "create", "--draft", "--base", cfg.base_branch, "--head", j.branch!, "--title", j.title, "--body-file", "-"], { cwd: j.worktree, input: scrub(cfg, body) });
   if (r.code === 0) {
     j.pr_url = r.out.split("\n").pop();
     j.pr = Number(j.pr_url?.match(/\/pull\/(\d+)/)?.[1]) || undefined;
@@ -800,8 +850,9 @@ function finish(root: string, fdir: string, cfg: Config, j: Job) {
 export function approve(id: string) {
   const root = repoRoot();
   const fdir = requireFactory(root);
-  const cfg = loadConfig(fdir);
+  const repoCfg = loadConfig(fdir);
   return mutate(fdir, id, (j) => {
+    const cfg = forJob(repoCfg, j);
     if (j.stage !== "needs-human") die(`job ${j.id} is ${j.stage}, not needs-human`);
     if (taskMode(cfg)) {
       if (!onTaskBranch(root, cfg, j)) {
@@ -872,9 +923,10 @@ export function reject(id: string, reason: string) {
 export function sync() {
   const root = repoRoot();
   const fdir = requireFactory(root);
-  const cfg = loadConfig(fdir);
+  const repoCfg = loadConfig(fdir);
   const changed: unknown[] = [];
   for (const j0 of listJobs(fdir).filter((x) => x.stage === "needs-human" && x.pr)) {
+    const cfg = forJob(repoCfg, j0);
     const r = sh(["gh", "pr", "view", String(j0.pr), "--json", "state"], { cwd: root });
     if (r.code !== 0) continue;
     const state = JSON.parse(r.out).state;
@@ -897,18 +949,52 @@ export function sync() {
   return changed;
 }
 
-export function cancel(id: string) {
+/** True once the job got past every reviewer (it reached the decide stage at least once). */
+const passedReview = (j: Job) => j.history.some((h) => h.stage === "decide");
+
+function deleteRemoteBranch(root: string, j: Job) {
+  if (!hasRemote(root) || !j.branch) return;
+  if (git(["ls-remote", "--exit-code", "--heads", "origin", j.branch], root).code === 0) git(["push", "-q", "origin", "--delete", j.branch], root);
+}
+
+/** Throw a job away. Refuses finished work unless forced: use `done` for work that landed. */
+export function cancel(id: string, force = false) {
   const root = repoRoot();
   const fdir = requireFactory(root);
-  const cfg = loadConfig(fdir);
+  const repoCfg = loadConfig(fdir);
   return mutate(fdir, id, (j) => {
-    if (j.stage === "merged" || j.stage === "rejected") die(`job ${j.id} already ${j.stage}`);
-    j.stage = "rejected";
-    j.history.push({ at: now(), stage: "rejected", note: "cancelled" });
+    const cfg = forJob(repoCfg, j);
+    if (CLOSED_STAGES.includes(j.stage)) die(`job ${j.id} is already ${j.stage}`);
+    if (passedReview(j) && !force)
+      die(`job ${j.id} passed review. If its work landed, or you will land it yourself, run: factory job done ${j.id}. To throw the work away anyway: factory job cancel ${j.id} --force`);
+    const dropped = existsSync(join(jobDir(fdir, j.id), "deferred-ops.json"));
+    j.stage = "cancelled";
+    j.history.push({ at: now(), stage: "cancelled", note: force ? "cancelled (forced)" : "cancelled" });
     // In task branch mode the PR is shared by the whole task: never close it.
-    if (j.pr && !taskMode(cfg)) sh(["gh", "pr", "close", String(j.pr), "--delete-branch"], { cwd: root });
+    if (!taskMode(cfg)) {
+      if (j.pr) sh(["gh", "pr", "close", String(j.pr), "--delete-branch"], { cwd: root });
+      else deleteRemoteBranch(root, j);
+    }
     cleanup(root, j);
-    return { job: j.id, to: "rejected" };
+    writeHistory(fdir, j, "cancelled");
+    return { job: j.id, to: "cancelled", ...(dropped ? { warning: "code-coupled memory from this job was not applied (use done if the work landed)" } : {}) };
+  });
+}
+
+/** The work landed by hand (or will): close the job as merged and keep everything it learned. */
+export function done(id: string, note?: string) {
+  const root = repoRoot();
+  const fdir = requireFactory(root);
+  const repoCfg = loadConfig(fdir);
+  return mutate(fdir, id, (j) => {
+    const cfg = forJob(repoCfg, j);
+    if (CLOSED_STAGES.includes(j.stage)) die(`job ${j.id} is already ${j.stage}`);
+    j.stage = "merged";
+    j.history.push({ at: now(), stage: "merged", note: `landed by hand${note ? `: ${note}` : ""}` });
+    const promoted = applyDeferred(fdir, j);
+    cleanup(root, j);
+    writeHistory(fdir, j, "merged");
+    return { job: j.id, to: "merged", memory_promoted: promoted, notify: deliver(root, notifyFor(j, cfg, "done", `Done${note ? `: ${note}` : ""}. ${j.pr_url ?? ""}`)) };
   });
 }
 

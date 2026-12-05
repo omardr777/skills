@@ -20,8 +20,11 @@ const HELP = `factory — software factory CLI
   factory mem show ID | list [--type T] [--all] | log [--limit N] | revert SHA
 
   factory job new (--prompt TEXT | --body-file F) [--source prompt|linear|github] [--ref REF] [--title T]
+                  [--base BRANCH] [--pr-into BRANCH]   per-job branches (default: config base_branch / pr_into)
   factory job list [--all] | show ID
-  factory job approve ID | feedback ID (--body T | --body-file F) | reject ID --reason R | cancel ID | sync
+  factory job approve ID | feedback ID (--body T | --body-file F) | reject ID --reason R | sync
+  factory job done ID [--note T]    work landed by hand: close as merged, keep its memory
+  factory job cancel ID [--force]   throw the job away (refuses jobs that passed review)
 
   factory next                      actionable jobs
   factory step ID                   what to run now (agents + prompts, JSON)
@@ -153,11 +156,11 @@ function jobCmd(sub: string | undefined, pos: string[], flags: Record<string, st
   switch (sub) {
     case "new": {
       const source = (flagStr(flags, "source") ?? "prompt") as J.Job["source"];
-      return out(J.newJob({ source, ref: flagStr(flags, "ref"), title: flagStr(flags, "title"), body: flagStr(flags, "prompt") ?? body(flags) }));
+      return out(J.newJob({ source, ref: flagStr(flags, "ref"), title: flagStr(flags, "title"), body: flagStr(flags, "prompt") ?? body(flags), base: flagStr(flags, "base"), prInto: flagStr(flags, "pr-into") }));
     }
     case "list": {
       const f = requireFactory();
-      const jobs = J.listJobs(f).filter((j) => flags.all || !["merged", "rejected"].includes(j.stage));
+      const jobs = J.listJobs(f).filter((j) => flags.all || !J.CLOSED_STAGES.includes(j.stage));
       return out(jobs.map((j) => `#${j.id.padEnd(4)} ${j.stage.padEnd(12)} r${j.round}/${j.round_limit}  ${j.title}${j.pr_url ? `  ${j.pr_url}` : ""}`).join("\n") || "(no jobs)");
     }
     case "show": {
@@ -171,11 +174,13 @@ function jobCmd(sub: string | undefined, pos: string[], flags: Record<string, st
     case "reject":
       return out(J.reject(pos[0] ?? die("ID"), flagStr(flags, "reason") ?? die("--reason")));
     case "cancel":
-      return out(J.cancel(pos[0] ?? die("ID")));
+      return out(J.cancel(pos[0] ?? die("ID"), !!flags.force));
+    case "done":
+      return out(J.done(pos[0] ?? die("ID"), flagStr(flags, "note")));
     case "sync":
       return out(J.sync());
     default:
-      die("job new|list|show|approve|feedback|reject|cancel|sync");
+      die("job new|list|show|approve|feedback|reject|done|cancel|sync");
   }
 }
 

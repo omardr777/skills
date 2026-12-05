@@ -72,8 +72,10 @@ These keys live in `.factory/config.yaml`:
     forbid: ["—", "–"]             # not allowed anywhere in the message
     trailer: "Co-Authored-By: "    # every commit needs a line starting with this
   ```
+- `gate.skip` — checks deliberately not run, as `[{what, reason}]` (e.g. a test whose code is on an unmerged branch). Every report lists them under **Not verified**.
+- `pr_rules.forbid` — lines containing these are dropped from PR bodies and PR comments the factory writes (default: Claude Code attribution lines).
 - `max_rounds` — fix rounds allowed before the job goes to a human.
-- `base_branch` — where job branches start from and land.
+- `base_branch` — where job branches start from and land. Override per job with `job new --base <branch>` (and `--pr-into <branch>`); the job keeps its own values.
 - `pr_into` — the branch a human merges into (default `main`). When it differs from `base_branch`, task branch mode is on: no job branches or job PRs on GitHub; jobs fast-forward `base_branch` and share one draft PR `base_branch -> pr_into` that the factory opens or reuses but never merges or closes.
 - `auto_merge` — off by default. Ignored in task branch mode.
 - `merge_method`.
@@ -81,3 +83,16 @@ These keys live in `.factory/config.yaml`:
 - `protected_paths` — the gate fails if the branch modifies these.
 - `recall` — token budgets for recalled memory.
 - `linear.statuses` — Linear status names.
+
+## Not verified
+
+Agents write `NOT-VERIFIED: <what> - <why>` for anything they could not check here: a local service is down, no browser to drive the UI, code that lives on another branch. These are environment gaps, not code problems: they never count as CHANGES and are not an escalation reason on their own. The CLI collects them (latest round per agent), adds `gate.skip` entries, and appends a **Not verified** section to the report, so the human knows exactly what to check by hand.
+
+## Ending a job
+
+| Command | Stage | Memory |
+|---|---|---|
+| `job approve ID` | merged (task mode: on the task branch) | deferred memory applied |
+| `job done ID [--note]` | merged (landed by hand) | deferred memory applied |
+| `job reject ID --reason` | rejected (after retro + report) | rejection saved as a lesson |
+| `job cancel ID [--force]` | cancelled | deferred memory dropped; refuses a job that passed review |

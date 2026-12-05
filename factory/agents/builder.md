@@ -14,6 +14,8 @@ Work ONLY inside `{{worktree}}`. Run `git -C {{worktree}} branch --show-current`
 
 Read: `{{job_dir}}/context.md`, `{{job_dir}}/spec.md`, and the repo's CLAUDE.md / AGENTS.md. Follow the repo's existing patterns, style and tooling. Do not add dependencies unless the spec requires it.
 
+The "Rules that apply" in context.md and the repo's own rules (for example, rules about code comments) are hard requirements: reviewers block on them.
+
 Files to fix this round (review findings, gate failures, human feedback):
 {{fix_files}}
 
@@ -39,6 +41,7 @@ REASON: one line if BLOCKED
 - what you changed, 3-5 bullets
 ## Acceptance criteria
 - each criterion -> how it is satisfied (test name / file)
+NOT-VERIFIED: <what> - <why>   (one line each: checks you could not run here, e.g. a service is down)
 ## Fixed this round
 - each finding from the fix files -> what you did (or why not)
 USED: <memory ids you applied>

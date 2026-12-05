@@ -8,9 +8,12 @@ export interface Config {
   max_rounds: number;
   auto_merge: boolean;
   merge_method: "squash" | "merge" | "rebase";
-  gate: { commands: string[]; timeout_minutes?: number };
+  /** skip: checks deliberately not run (e.g. a test whose code is on an unmerged branch). Listed in every report as not verified. */
+  gate: { commands: string[]; timeout_minutes?: number; skip?: { what: string; reason: string }[] };
   /** Optional commit message rules the gate checks on every job commit. Unset means no check. */
   commit_rules?: { subject_pattern?: string; forbid?: string[]; trailer?: string };
+  /** Lines containing any of these are dropped from PR bodies and PR comments the factory writes. */
+  pr_rules?: { forbid?: string[] };
   /** Diff touching these always escalates to a human. */
   escalate_paths: string[];
   /** Branch may never modify these (gate fails). */
@@ -29,7 +32,8 @@ export const DEFAULT_CONFIG: Config = {
   max_rounds: 3,
   auto_merge: false,
   merge_method: "squash",
-  gate: { commands: [], timeout_minutes: 20 },
+  gate: { commands: [], timeout_minutes: 20, skip: [] },
+  pr_rules: { forbid: ["Generated with [Claude Code]", "Co-Authored-By:"] },
   escalate_paths: [
     "**/auth/**",
     "**/payment*/**",
