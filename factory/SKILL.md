@@ -32,6 +32,8 @@ Per repo, everything lives in the gitignored `.factory/` directory: `config.yaml
 | `/factory LIN-123` | **Linear intake**, then **Run loop** |
 | `/factory #42` | `$F job new --source github --ref 42`, then **Run loop** |
 | `/factory run` | `$F job sync`, then **Run loop** over `$F next` |
+| `/factory doctor` | `$F doctor`: show each `warn`/`fail` with its `fix`. Also run it when a job fails for an environment reason |
+| `/factory update` | `$F agents sync` after the skill was updated. For each `.md.new` it leaves, show the user the diff and run `$F agents resolve NAME --take` or `--keep` |
 | `/factory status` | `$F job list`, and offer the dashboard |
 | `/factory approve 12` | `$F job approve 12` (merges; in task branch mode it only marks the job done) |
 | `/factory feedback 12 "<text>"` | `$F job feedback 12 --body "<text>"`, then **Run loop** |
@@ -39,9 +41,10 @@ Per repo, everything lives in the gitignored `.factory/` directory: `config.yaml
 | `/factory done 12` | `$F job done 12 [--note "<how it landed>"]`: the human landed the work. Closes it as merged and keeps its memory |
 | `/factory cancel 12` | `$F job cancel 12`: throw it away. Refuses a job that passed review; offer `done` instead, use `--force` only if the user insists |
 | `/factory remember "<text>"` | `$F mem add --type lesson --title "…" --body "…" --paths "…"` |
+| `/factory cost 12` | `$F cost 12`: tokens and cost per agent |
 | `/factory dashboard` | Run `$F dashboard` in the background and give the user the URL |
 
-If `.factory/config.yaml` is missing, run setup first.
+If `.factory/config.yaml` is missing, run setup first. If `$F doctor` reports `"ready": false`, fix that before starting jobs.
 
 ## Run loop
 
@@ -56,7 +59,7 @@ The builder commits its own work with the `commit` skill. If `.factory/config.ya
 
 Read only the agents' one-line replies and the CLI JSON, never the full job files. In a builder fix round, you may `SendMessage` the previous builder instead of spawning a new one. Either way works, because each prompt is self-contained.
 
-When a job ends, tell the user in 2-3 lines: the outcome, the PR link, and the report (run `open <repo>/.factory/runs/<id>/report.html`). For a `needs-human` job, list their options: approve, feedback, reject, or done if they land it themselves. Mention the report's **Not verified** list when it has items.
+When a job ends, tell the user in 2-3 lines: the outcome, the PR link, the cost (from the report), and the report (run `open <repo>/.factory/runs/<id>/report.html`). For a `needs-human` job, list their options: approve, feedback, reject, or done if they land it themselves. Mention the report's **Not verified** list when it has items.
 
 ## Linear intake
 
@@ -81,6 +84,7 @@ When human feedback arrives on Linear or the PR, run `/factory feedback <id> "<t
 - Never merge yourself. Only `$F complete` (when `auto_merge` is true) and `$F job approve` merge.
 - **Task branch mode** (the job's base differs from its PR target, e.g. `--base feat/seo` with `pr_into: main`): reviewed jobs fast-forward `feat/seo` and share one draft PR into `main` that only a human merges. Details in [references/pipeline.md](references/pipeline.md).
 - Never skip the gate. Never edit `.factory/runs/*/job.json` by hand.
+- Agents run the app only through `$F app start|stop` (one port and browser session per job and role). See **Browser review** in [references/pipeline.md](references/pipeline.md).
 - Never put secrets in prompts or memory.
 
 ## Advanced

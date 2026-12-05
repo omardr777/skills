@@ -3,6 +3,7 @@ import { join, resolve, basename } from "node:path";
 import { git, HOME_FACTORY, readJson, readText, FactoryError } from "./util";
 import { listJobs, loadJob, approve, feedback, reject, done, jobDir, CLOSED_STAGES } from "./job";
 import { loadAll, recall, writeOps, getEntry } from "./mem";
+import { cachedCost } from "./cost";
 
 function repos(): string[] {
   const reg = join(HOME_FACTORY, "repos.json");
@@ -44,7 +45,8 @@ export function serve(port: number) {
           }));
         if (p === "/api/jobs") {
           const r = repoOf(url);
-          return json(listJobs(join(r, ".factory")).reverse());
+          const f = join(r, ".factory");
+          return json(listJobs(f).reverse().map((j) => ({ ...j, cost: cachedCost(jobDir(f, j.id))?.total.usd ?? null })));
         }
         if (p === "/api/job") {
           const r = repoOf(url);
@@ -52,7 +54,7 @@ export function serve(port: number) {
           const j = loadJob(f, url.searchParams.get("id")!);
           const jd = jobDir(f, j.id);
           const files = readdirSync(jd, { recursive: true }).map(String).filter((x) => /\.(md|json|log|jsonl)$/.test(x) && !x.endsWith("job.json")).sort();
-          return json({ job: j, files, hasReport: existsSync(join(jd, "report.html")) });
+          return json({ job: j, files, hasReport: existsSync(join(jd, "report.html")), cost: cachedCost(jd) ?? null });
         }
         if (p === "/api/file") {
           const r = repoOf(url);
@@ -63,8 +65,19 @@ export function serve(port: number) {
         }
         if (p === "/report") {
           const r = repoOf(url);
-          const fp = join(jobDir(join(r, ".factory"), url.searchParams.get("id")!), "report.html");
-          return new Response(readText(fp, "<p>No report yet.</p>"), { headers: { "content-type": "text/html; charset=utf-8" } });
+          const id = url.searchParams.get("id")!;
+          const fp = join(jobDir(join(r, ".factory"), id), "report.html");
+          // Screenshots are linked relative to the job folder; serve them through /shot.
+          const shot = `/shot?repo=${encodeURIComponent(r)}&id=${encodeURIComponent(id)}&f=`;
+          const html = readText(fp, "<p>No report yet.</p>").replace(/(src|href)="(round-\d+\/shots\/)/g, `$1="${shot}$2`);
+          return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+        }
+        if (p === "/shot") {
+          const r = repoOf(url);
+          const jd = jobDir(join(r, ".factory"), url.searchParams.get("id")!);
+          const fp = resolve(jd, url.searchParams.get("f")!);
+          if (!fp.startsWith(jd + "/") || !/\/shots\/[^/]+\.(png|jpe?g|webp)$/i.test(fp)) throw new FactoryError("bad path");
+          return new Response(Bun.file(fp));
         }
         if (p === "/api/memory") {
           const r = repoOf(url);
@@ -158,10 +171,11 @@ const STAGES=['context','spec','build','review','decide','retro','report'];
 const cls=s=>['merged','rejected','cancelled','needs-human','needs-info'].includes(s)?'s-'+s:'s-active';
 async function loadRepos(){const rs=await api('/api/repos');$('#repo').innerHTML=rs.map(r=>'<option value="'+esc(r.root)+'">'+esc(r.name)+(r.waiting?' ('+r.waiting+' waiting)':'')+'</option>').join('');repo=repo||rs[0]?.root;$('#repo').value=repo;if(!rs.length)$('#list').innerHTML='<p class="muted">No factory repos yet. Run /factory init in a repo.</p>'}
 async function render(){if(!repo)return;tab==='jobs'?renderJobs():renderMemory()}
-async function renderJobs(){const jobs=await api('/api/jobs'+q({}));$('#list').innerHTML='<h2>Jobs</h2>'+(jobs.map(j=>'<div class="item'+(sel===j.id?' sel':'')+'" data-id="'+j.id+'"><div class="row"><b>#'+j.id+'</b><span class="chip '+cls(j.stage)+'">'+esc(j.stage)+'</span><span class="muted">r'+j.round+'/'+j.round_limit+'</span></div><div>'+esc(j.title)+'</div><div class="muted">'+esc(j.source)+(j.ref?' '+esc(j.ref):'')+' · '+esc(j.updated.slice(0,16).replace('T',' '))+'</div></div>').join('')||'<p class="muted">No jobs.</p>');
+async function renderJobs(){const jobs=await api('/api/jobs'+q({}));$('#list').innerHTML='<h2>Jobs</h2>'+(jobs.map(j=>'<div class="item'+(sel===j.id?' sel':'')+'" data-id="'+j.id+'"><div class="row"><b>#'+j.id+'</b><span class="chip '+cls(j.stage)+'">'+esc(j.stage)+'</span><span class="muted">r'+j.round+'/'+j.round_limit+'</span>'+(j.cost!=null?'<span class="muted">$'+j.cost.toFixed(2)+'</span>':'')+'</div><div>'+esc(j.title)+'</div><div class="muted">'+esc(j.source)+(j.ref?' '+esc(j.ref):'')+' · '+esc(j.updated.slice(0,16).replace('T',' '))+'</div></div>').join('')||'<p class="muted">No jobs.</p>');
 document.querySelectorAll('#list .item').forEach(e=>e.onclick=()=>{sel=e.dataset.id;showJob(sel);renderJobs()})}
-async function showJob(id){const {job:j,files,hasReport}=await api('/api/job'+q({id}));const ci=STAGES.indexOf(j.stage);
+async function showJob(id){const {job:j,files,hasReport,cost}=await api('/api/job'+q({id}));const ci=STAGES.indexOf(j.stage);
 let h='<div class="row"><h2>#'+j.id+' '+esc(j.title)+'</h2><span class="sp"></span><span class="chip '+cls(j.stage)+'">'+esc(j.stage)+'</span></div>';
+if(cost&&cost.agents.length)h+='<p class="muted">Cost: '+(cost.total.usd!=null?'$'+cost.total.usd.toFixed(2):'n/a')+' · '+Math.round(cost.total.tokens/1000)+'k tokens · '+cost.agents.map(a=>esc(a.agent)+(a.usd!=null?' $'+a.usd.toFixed(2):'')).join(', ')+'</p>';
 h+='<div class="steps">'+STAGES.map((s,i)=>'<span class="'+(ci<0||i<ci?'done':i===ci?'cur':'')+'">'+s+'</span>').join('')+'</div>';
 h+='<div class="muted">risk '+esc(j.risk||'?')+' · round '+j.round+'/'+j.round_limit+(j.pr_url?' · <a target=_blank href="'+esc(j.pr_url)+'">PR</a>':'')+(j.branch?' · '+esc(j.branch):'')+'</div>';
 if(j.outcome_reason)h+='<p><b>Why:</b> '+esc(j.outcome_reason)+'</p>';

@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { DEFAULT_CONFIG } from "./config";
 import { ensureDir, factoryDir, git, HOME_FACTORY, toYaml, readJson, readText, repoRoot, sh, SKILL_DIR, writeAtomic, writeJson } from "./util";
 import { commitMemory } from "./mem";
+import { recordBase } from "./agents";
+import { doctor } from "./doctor";
 
 export function detect(root = repoRoot()) {
   const has = (p: string) => existsSync(join(root, p));
@@ -14,6 +16,7 @@ export function detect(root = repoRoot()) {
   const stack: string[] = [];
   const gate: string[] = [];
   let ui = false;
+  let dev: string | null = null;
   if (has("package.json")) {
     const pkg = JSON.parse(readText(join(root, "package.json"), "{}"));
     const deps = { ...pkg.dependencies, ...pkg.devDependencies };
@@ -31,6 +34,10 @@ export function detect(root = repoRoot()) {
     if (!s.typecheck && !s["type-check"] && !s.tsc && has("tsconfig.json")) gate.push(`${x} tsc --noEmit`);
     if (s.test && !/no test specified/.test(s.test)) gate.push(pm === "bun" && s.test === "bun test" ? "bun test" : run("test"));
     if (s.build && !deps.expo) gate.push(run("build"));
+    // A guess for app.dev_command; setup confirms it with the user. {{port}} is filled per job and role.
+    if (deps.expo) dev = `${x} expo start --web --port {{port}}`;
+    else if (s.dev) dev = `${pm === "npm" ? "npm run dev --" : run("dev")} --port {{port}}`;
+    else if (s.start && ui) dev = `${pm === "npm" ? "npm start --" : run("start")} --port {{port}}`;
   }
   if (has("pyproject.toml")) {
     stack.push("python");
@@ -53,6 +60,8 @@ export function detect(root = repoRoot()) {
     gh_authenticated: gh.code === 0,
     stack,
     has_ui: ui,
+    dev_command_candidate: dev,
+    agent_browser: sh(["sh", "-c", "command -v agent-browser"]).code === 0,
     gate_candidates: gate,
     knowledge_files: knowledge,
     ci_workflows: ci,
@@ -67,15 +76,21 @@ export function init(force = false) {
   for (const d of ["memory/conventions", "memory/decisions", "memory/lessons", "memory/history", "agents", "runs"]) ensureDir(join(f, d));
   for (const a of readdirSync(join(SKILL_DIR, "agents"))) {
     const dst = join(f, "agents", a);
-    if (force || !existsSync(dst)) copyFileSync(join(SKILL_DIR, "agents", a), dst);
+    if (!a.endsWith(".md")) continue;
+    if (force || !existsSync(dst)) {
+      copyFileSync(join(SKILL_DIR, "agents", a), dst);
+      recordBase(f, a.slice(0, -3));
+    }
   }
   if (created) {
-    const cfg = { ...DEFAULT_CONFIG, base_branch: det.base_branch, pr_into: det.base_branch, reviewers: [...DEFAULT_CONFIG.reviewers, ...(det.has_ui ? ["reviewer-ui"] : [])] };
+    // prices stay in code (updated with the skill); set them in config.yaml only to override.
+    const { prices: _prices, ...defaults } = DEFAULT_CONFIG;
+    const cfg = { ...defaults, base_branch: det.base_branch, pr_into: det.base_branch, reviewers: [...DEFAULT_CONFIG.reviewers, ...(det.has_ui ? ["reviewer-ui"] : [])] };
     writeAtomic(join(f, "config.yaml"), `# Software factory config. Edit freely, or run /factory setup.\n${toYaml(cfg)}`);
   }
   if (!existsSync(join(f, "memory", "map.md")))
     writeAtomic(join(f, "memory", "map.md"), `---\nid: MAP\ntype: map\ntitle: Project map\npinned: true\n---\n\n(Filled by /factory init.)\n`);
-  writeAtomic(join(f, ".gitignore"), "runs/\n*.lock\n*.tmp-*\n");
+  writeAtomic(join(f, ".gitignore"), "runs/\n*.lock\n*.tmp-*\n*.md.new\n");
   if (!existsSync(join(f, ".git"))) git(["init", "-q", "-b", "main"], f);
   commitMemory(f, created ? "factory init" : "factory re-init");
 
@@ -91,5 +106,5 @@ export function init(force = false) {
   const repos: string[] = existsSync(reg) ? readJson<string[]>(reg) : [];
   if (!repos.includes(root)) writeJson(reg, [...repos, root]);
 
-  return { created, factory: f, gitignore_added: add, ...det };
+  return { created, factory: f, gitignore_added: add, ...det, doctor: doctor(root) };
 }

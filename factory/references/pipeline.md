@@ -18,6 +18,8 @@ An agent file can list skills in its frontmatter: `skills: [react-coding-style, 
 
 Each repo has its own editable copies in `.factory/agents/<name>.md`. The CLI falls back to the copies in this skill's `agents/` directory.
 
+When the skill updates, `factory agents sync` brings the new prompts in with a three-way merge against `.factory/agents/.base/` (the skill version each copy came from), so the repo's own edits stay. A conflict, or a copy made before sync existed, gets a `<name>.md.new` instead; settle it with `factory agents resolve NAME --take|--keep`. Every sync is a commit in `.factory`'s git, so it can be undone.
+
 ```markdown
 ---
 role: performance
@@ -30,7 +32,7 @@ when:                         # "always", or any one of these matching
 skills: [react-coding-style]  # optional, see Agent skills
 ---
 Prompt body. Available variables: {{job}} {{job_dir}} {{worktree}} {{branch}} {{base_sha}}
-{{round}} {{round_dir}} {{output}} {{factory}} {{repo}} {{changed_files}} {{fix_files}} {{commit_rules}} {{outcome}}
+{{round}} {{round_dir}} {{output}} {{factory}} {{repo}} {{changed_files}} {{fix_files}} {{commit_rules}} {{outcome}} {{browser}}
 ```
 
 What the CLI expects as each output's first line:
@@ -83,10 +85,27 @@ These keys live in `.factory/config.yaml`:
 - `protected_paths` — the gate fails if the branch modifies these.
 - `recall` — token budgets for recalled memory.
 - `linear.statuses` — Linear status names.
+- `app` — how reviewers run the app (see **Browser review**): `dev_command`, `url` (default `http://localhost:{{port}}`), `ready_timeout_seconds`, `port_base` (default 5100).
+- `budget_usd` — optional cap on each job's agent cost. Once reached, the job starts no more fix rounds and goes to a human (a job whose reviewers all passed still reaches decide, with the budget as an escalation reason). Unknown cost never blocks.
+- `prices` — USD per million tokens by model-id substring (`input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`). Defaults are Anthropic API list prices; on a subscription read the result as API-equivalent cost.
 
 ## Not verified
 
 Agents write `NOT-VERIFIED: <what> - <why>` for anything they could not check here: a local service is down, no browser to drive the UI, code that lives on another branch. These are environment gaps, not code problems: they never count as CHANGES and are not an escalation reason on their own. The CLI collects them (latest round per agent), adds `gate.skip` entries, and appends a **Not verified** section to the report, so the human knows exactly what to check by hand.
+
+## Browser review
+
+With `app.dev_command` set and the `agent-browser` CLI installed (`npm install -g agent-browser && agent-browser install`), the UI reviewer and QA (for UI changes) drive the real app. The `{{browser}}` variable gives them the exact steps:
+
+- `factory app start ID --role ui|qa|builder` runs `dev_command` in the job worktree on a port unique to the job and role (`{{port}}` and `$PORT` are set), waits until `url` answers, and prints it. `factory app stop` kills that process group and whatever still listens on that port, never by name. `complete` and the end of a job stop anything left running.
+- Each role uses its own browser session (`job-<id>-<role>`), so parallel reviewers never share a browser.
+- Screenshots go to `round-N/shots/<role>-<screen>-desktop|phone.png`; the report shows them.
+- Without `agent-browser`, the agents use a browser tool they have (Claude in Chrome, a built-in browser pane, a Playwright MCP). That browser is shared and may be the user's own, so only one reviewer drives it (`reviewer-ui` if enabled, else QA), in tabs it opens itself.
+- No dev command, or no browser tool at all: the agent reviews the code and writes a `NOT-VERIFIED` line. Agents never sign in or submit real forms.
+
+## Cost
+
+`factory cost ID` (also run by the report) reads the Claude Code transcripts of the job's agents, sums tokens per agent and model, and prices them with `prices`. It counts the factory's agents, not the orchestrator session. The report shows a cost tile and a per-agent table; the dashboard shows the last computed total.
 
 ## Ending a job
 

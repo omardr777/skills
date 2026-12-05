@@ -10,6 +10,9 @@ const HELP = `factory — software factory CLI
 
   factory init [--force]            create .factory/ in this repo (gitignored)
   factory detect                    stack, gate candidates, knowledge files (JSON)
+  factory doctor                    check everything the factory needs, with a fix for each gap
+  factory agents status|sync        bring skill updates into .factory/agents, keeping this repo's edits
+  factory agents resolve NAME --take|--keep   settle a NAME.md.new left by sync
   factory root                      print repo root and factory dir
 
   factory mem query [--text T] [--paths a,b] [--type lesson,convention] [--budget N] [--json] [--job ID --agent NAME]
@@ -30,6 +33,8 @@ const HELP = `factory — software factory CLI
   factory step ID                   what to run now (agents + prompts, JSON)
   factory complete ID               validate outputs, run gate, advance
   factory report ID [--open]        (re)render report.html
+  factory app start|stop ID --role builder|qa|ui   run the job's dev server on its own port (app.dev_command)
+  factory cost ID                   tokens and cost of the job's agents (from Claude Code transcripts)
   factory dashboard [--port 4555]   local web dashboard (all registered repos)
 `;
 
@@ -53,6 +58,18 @@ async function main() {
       return out(init(!!parseArgs(process.argv.slice(3)).flags.force));
     case "detect":
       return out(detect());
+    case "doctor": {
+      const { doctor } = await import("./doctor");
+      return out(doctor());
+    }
+    case "agents": {
+      const A = await import("./agents");
+      const f = requireFactory();
+      if (sub === "status") return out(A.agentsStatus(f));
+      if (sub === "sync") return out(A.agentsSync(f));
+      if (sub === "resolve") return out(A.agentsResolve(f, pos[0] ?? die("agents resolve NAME --take|--keep"), flags.take ? "take" : flags.keep ? "keep" : die("--take or --keep")));
+      return die("agents status|sync|resolve");
+    }
     case "root": {
       const r = repoRoot();
       return out({ root: r, factory: join(r, ".factory") });
@@ -74,6 +91,15 @@ async function main() {
       const p = renderReport(f, J.loadJob(f, sub ?? die("report ID")));
       if (subArgs.flags.open) Bun.spawnSync(["open", p]);
       return out(p);
+    }
+    case "app":
+      return out(await J.app(sub ?? die("app start|stop ID --role R"), pos[0] ?? die("app start|stop ID --role R"), flagStr(flags, "role") ?? die("--role builder|qa|ui")));
+    case "cost": {
+      const f = requireFactory();
+      const j = J.loadJob(f, sub ?? die("cost ID"));
+      const { jobCost } = await import("./cost");
+      const { loadConfig } = await import("./config");
+      return out(jobCost(J.forJob(loadConfig(f), j), J.jobDir(f, j.id), j));
     }
     case "dashboard": {
       const { serve } = await import("./dashboard");

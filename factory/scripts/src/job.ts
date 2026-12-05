@@ -7,6 +7,8 @@ import {
 } from "./util";
 import { formatRecall, logRecall, recall, writeOps, memHead, type MemOp, applyOps, commitMemory } from "./mem";
 import { renderReport } from "./report";
+import { appRole, browserSection, startApp, stopAllApps, stopApp } from "./app";
+import { fmtUsd, jobCost } from "./cost";
 
 export const ACTIVE_STAGES = ["queued", "context", "spec", "build", "review", "decide", "retro", "report"] as const;
 export const END_STAGES = ["merged", "needs-human", "rejected", "cancelled", "needs-info"] as const;
@@ -252,6 +254,11 @@ export function compose(fdir: string, j: Job, a: AgentDef, extra: { vars?: Recor
     round_dir: join(jd, `round-${j.round}`), factory: FACTORY_BIN, base: j.base ?? "", base_sha: j.base_sha ?? "", risk: j.risk ?? "unknown",
     outcome: j.outcome ?? "", ...extra.vars,
   };
+  if (a.body.includes("{{browser}}"))
+    vars.browser =
+      appRole(a.name) === "ui" || j.surfaces?.includes("ui")
+        ? browserSection(loadConfig(fdir), FACTORY_BIN, j.id, appRole(a.name), ensureDir(vars.round_dir))
+        : "This change has no UI surface: no browser needed.";
   const fill = (s: string) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? `{{${k}}}`);
   const output = join(jd, fill(a.output));
   vars.output = output;
@@ -392,6 +399,16 @@ export function step(id: string) {
 }
 
 // ---------------- complete ----------------
+/** "over budget: $X of $Y" once the job's agents cost more than budget_usd. Unknown cost (no transcripts, no price) never blocks. */
+function overBudget(cfg: Config, jd: string, j: Job): string | undefined {
+  if (!cfg.budget_usd) return undefined;
+  try {
+    const usd = jobCost(cfg, jd, j).total.usd;
+    if (usd != null && usd >= cfg.budget_usd) return `over budget: ${fmtUsd(usd)} of ${fmtUsd(cfg.budget_usd)}`;
+  } catch {}
+  return undefined;
+}
+
 function firstLine(p: string): string {
   if (!existsSync(p)) die(`missing output ${p}`);
   return readText(p).split("\n").find((l) => l.trim())?.trim() ?? "";
@@ -439,6 +456,8 @@ export function complete(id: string) {
     const j = loadJob(fdir, id);
     const cfg = forJob(repoCfg, j);
     if (j.stage === "queued") move(j, "context");
+    // Agents are done with this stage: stop any dev server one of them left running.
+    if (j.stage === "build" || j.stage === "review") stopAllApps(cfg, jd, j.id);
     const res: Record<string, unknown> = { job: j.id, from: j.stage };
     switch (j.stage) {
       case "context": {
@@ -488,8 +507,13 @@ export function complete(id: string) {
         const gate = runGate(fdir, cfg, j, rd);
         res.gate = gate.pass ? "PASS" : "FAIL";
         pushAndPr(root, cfg, j, res);
+        const budget = gate.pass ? undefined : overBudget(cfg, jd, j);
         if (gate.pass) move(j, "review");
-        else if (j.round < j.round_limit) {
+        else if (budget) {
+          j.outcome = "escalate";
+          j.outcome_reason = `gate failing, ${budget}`;
+          move(j, "retro");
+        } else if (j.round < j.round_limit) {
           j.round++;
           move(j, "build", "gate failed");
         } else {
@@ -515,8 +539,16 @@ export function complete(id: string) {
           recordUnverified(j, f.replace(/\.md$/, ""), join(rd, f));
         }
         res.verdicts = verdicts;
-        if (Object.values(verdicts).every((v) => v === "PASS")) move(j, "decide");
-        else if (j.round < j.round_limit) {
+        const budget = overBudget(cfg, jd, j);
+        if (budget) res.budget = budget;
+        if (Object.values(verdicts).every((v) => v === "PASS")) {
+          if (budget) j.escalate_reasons.push(budget);
+          move(j, "decide");
+        } else if (budget) {
+          j.outcome = "escalate";
+          j.outcome_reason = `reviewers requested changes, ${budget}`;
+          move(j, "retro");
+        } else if (j.round < j.round_limit) {
           j.round++;
           move(j, "build", "changes requested");
         } else {
@@ -769,6 +801,8 @@ export function applyDeferred(fdir: string, j: Job): string[] {
 }
 
 function cleanup(root: string, j: Job) {
+  const fdir = requireFactory(root);
+  stopAllApps(loadConfig(fdir), jobDir(fdir, j.id), j.id);
   if (j.worktree && existsSync(j.worktree)) git(["worktree", "remove", "--force", j.worktree], root);
   if (j.branch) git(["branch", "-D", j.branch], root);
 }
@@ -996,6 +1030,17 @@ export function done(id: string, note?: string) {
     writeHistory(fdir, j, "merged");
     return { job: j.id, to: "merged", memory_promoted: promoted, notify: deliver(root, notifyFor(j, cfg, "done", `Done${note ? `: ${note}` : ""}. ${j.pr_url ?? ""}`)) };
   });
+}
+
+/** factory app start|stop ID --role R: the CLI owns dev servers so agents never start or kill processes themselves. */
+export async function app(action: string, id: string, role: string) {
+  const fdir = requireFactory();
+  const j = loadJob(fdir, id);
+  const cfg = forJob(loadConfig(fdir), j);
+  const jd = jobDir(fdir, j.id);
+  if (action === "start") return startApp(cfg, jd, j.id, j.worktree, role);
+  if (action === "stop") return stopApp(cfg, jd, j.id, role);
+  die("app start|stop ID --role builder|qa|ui");
 }
 
 export function actionable(fdir: string) {
