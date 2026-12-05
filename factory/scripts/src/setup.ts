@@ -14,6 +14,7 @@ export function detect(root = repoRoot()) {
   const stack: string[] = [];
   const gate: string[] = [];
   let ui = false;
+  let dev: string | null = null;
   if (has("package.json")) {
     const pkg = JSON.parse(readText(join(root, "package.json"), "{}"));
     const deps = { ...pkg.dependencies, ...pkg.devDependencies };
@@ -31,6 +32,10 @@ export function detect(root = repoRoot()) {
     if (!s.typecheck && !s["type-check"] && !s.tsc && has("tsconfig.json")) gate.push(`${x} tsc --noEmit`);
     if (s.test && !/no test specified/.test(s.test)) gate.push(pm === "bun" && s.test === "bun test" ? "bun test" : run("test"));
     if (s.build && !deps.expo) gate.push(run("build"));
+    // A guess for app.dev_command; setup confirms it with the user. {{port}} is filled per job and role.
+    if (deps.expo) dev = `${x} expo start --web --port {{port}}`;
+    else if (s.dev) dev = `${pm === "npm" ? "npm run dev --" : run("dev")} --port {{port}}`;
+    else if (s.start && ui) dev = `${pm === "npm" ? "npm start --" : run("start")} --port {{port}}`;
   }
   if (has("pyproject.toml")) {
     stack.push("python");
@@ -53,6 +58,8 @@ export function detect(root = repoRoot()) {
     gh_authenticated: gh.code === 0,
     stack,
     has_ui: ui,
+    dev_command_candidate: dev,
+    agent_browser: sh(["sh", "-c", "command -v agent-browser"]).code === 0,
     gate_candidates: gate,
     knowledge_files: knowledge,
     ci_workflows: ci,
@@ -70,7 +77,9 @@ export function init(force = false) {
     if (force || !existsSync(dst)) copyFileSync(join(SKILL_DIR, "agents", a), dst);
   }
   if (created) {
-    const cfg = { ...DEFAULT_CONFIG, base_branch: det.base_branch, pr_into: det.base_branch, reviewers: [...DEFAULT_CONFIG.reviewers, ...(det.has_ui ? ["reviewer-ui"] : [])] };
+    // prices stay in code (updated with the skill); set them in config.yaml only to override.
+    const { prices: _prices, ...defaults } = DEFAULT_CONFIG;
+    const cfg = { ...defaults, base_branch: det.base_branch, pr_into: det.base_branch, reviewers: [...DEFAULT_CONFIG.reviewers, ...(det.has_ui ? ["reviewer-ui"] : [])] };
     writeAtomic(join(f, "config.yaml"), `# Software factory config. Edit freely, or run /factory setup.\n${toYaml(cfg)}`);
   }
   if (!existsSync(join(f, "memory", "map.md")))

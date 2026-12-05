@@ -30,7 +30,7 @@ when:                         # "always", or any one of these matching
 skills: [react-coding-style]  # optional, see Agent skills
 ---
 Prompt body. Available variables: {{job}} {{job_dir}} {{worktree}} {{branch}} {{base_sha}}
-{{round}} {{round_dir}} {{output}} {{factory}} {{repo}} {{changed_files}} {{fix_files}} {{commit_rules}} {{outcome}}
+{{round}} {{round_dir}} {{output}} {{factory}} {{repo}} {{changed_files}} {{fix_files}} {{commit_rules}} {{outcome}} {{browser}}
 ```
 
 What the CLI expects as each output's first line:
@@ -83,10 +83,25 @@ These keys live in `.factory/config.yaml`:
 - `protected_paths` — the gate fails if the branch modifies these.
 - `recall` — token budgets for recalled memory.
 - `linear.statuses` — Linear status names.
+- `app` — how reviewers run the app (see **Browser review**): `dev_command`, `url` (default `http://localhost:{{port}}`), `ready_timeout_seconds`, `port_base` (default 5100).
+- `prices` — USD per million tokens by model-id substring (`input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`). Defaults are Anthropic API list prices; on a subscription read the result as API-equivalent cost.
 
 ## Not verified
 
 Agents write `NOT-VERIFIED: <what> - <why>` for anything they could not check here: a local service is down, no browser to drive the UI, code that lives on another branch. These are environment gaps, not code problems: they never count as CHANGES and are not an escalation reason on their own. The CLI collects them (latest round per agent), adds `gate.skip` entries, and appends a **Not verified** section to the report, so the human knows exactly what to check by hand.
+
+## Browser review
+
+With `app.dev_command` set and the `agent-browser` CLI installed (`npm install -g agent-browser && agent-browser install`), the UI reviewer and QA (for UI changes) drive the real app. The `{{browser}}` variable gives them the exact steps:
+
+- `factory app start ID --role ui|qa|builder` runs `dev_command` in the job worktree on a port unique to the job and role (`{{port}}` and `$PORT` are set), waits until `url` answers, and prints it. `factory app stop` kills that process group and whatever still listens on that port, never by name. `complete` and the end of a job stop anything left running.
+- Each role uses its own browser session (`job-<id>-<role>`), so parallel reviewers never share a browser.
+- Screenshots go to `round-N/shots/<role>-<screen>-desktop|phone.png`; the report shows them.
+- No dev command or no `agent-browser`: the block tells the agent to review the code and write a `NOT-VERIFIED` line instead. They never sign in or submit real forms.
+
+## Cost
+
+`factory cost ID` (also run by the report) reads the Claude Code transcripts of the job's agents, sums tokens per agent and model, and prices them with `prices`. It counts the factory's agents, not the orchestrator session. The report shows a cost tile and a per-agent table; the dashboard shows the last computed total.
 
 ## Ending a job
 

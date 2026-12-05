@@ -24,7 +24,13 @@ export interface Config {
   hooks?: { after: string; agent: string }[];
   recall: { context_budget: number; reviewer_budget: number };
   linear?: { team?: string; statuses?: Record<string, string> };
+  /** How reviewers run the app in a browser. dev_command and url may use {{port}}. No dev_command: UI is not driven (NOT-VERIFIED). */
+  app?: { dev_command?: string; url?: string; ready_timeout_seconds?: number; port_base?: number };
+  /** USD per million tokens, keyed by a substring of the model id. Used for cost per job; a model with no match shows tokens only. */
+  prices?: Record<string, Price>;
 }
+
+export interface Price { input: number; output: number; cache_write_5m: number; cache_write_1h: number; cache_read: number }
 
 export const DEFAULT_CONFIG: Config = {
   base_branch: "main",
@@ -50,9 +56,25 @@ export const DEFAULT_CONFIG: Config = {
   hooks: [],
   recall: { context_budget: 4000, reviewer_budget: 2000 },
   linear: { statuses: { started: "In Progress", needs_human: "In Review", done: "Done", rejected: "Canceled" } },
+  app: { port_base: 5100, ready_timeout_seconds: 90 },
+  // Anthropic first-party API list prices (claude-api skill, cached 2026-11-03). Cache writes: 1.25x input (5m), 2x (1h).
+  // A subscription plan bills differently: read these as "API-equivalent" cost. Override in config.yaml.
+  prices: {
+    "opus-5-5": { input: 4, output: 20, cache_write_5m: 5, cache_write_1h: 8, cache_read: 0.2 },
+    "sonnet-5-5": { input: 2, output: 10, cache_write_5m: 2.5, cache_write_1h: 4, cache_read: 0.1 },
+    "haiku-5-5": { input: 0.1, output: 0.5, cache_write_5m: 0.125, cache_write_1h: 0.2, cache_read: 0.01 },
+    "fable-5-2": { input: 8, output: 40, cache_write_5m: 10, cache_write_1h: 16, cache_read: 0.2 },
+  },
 };
 
 export function loadConfig(fdir = requireFactory()): Config {
   const raw = Bun.YAML.parse(readText(join(fdir, "config.yaml"), "")) as Partial<Config> | null;
-  return { ...DEFAULT_CONFIG, ...(raw ?? {}), gate: { ...DEFAULT_CONFIG.gate, ...(raw?.gate ?? {}) }, recall: { ...DEFAULT_CONFIG.recall, ...(raw?.recall ?? {}) } };
+  return {
+    ...DEFAULT_CONFIG,
+    ...(raw ?? {}),
+    gate: { ...DEFAULT_CONFIG.gate, ...(raw?.gate ?? {}) },
+    recall: { ...DEFAULT_CONFIG.recall, ...(raw?.recall ?? {}) },
+    app: { ...DEFAULT_CONFIG.app, ...(raw?.app ?? {}) },
+    prices: { ...DEFAULT_CONFIG.prices, ...(raw?.prices ?? {}) },
+  };
 }

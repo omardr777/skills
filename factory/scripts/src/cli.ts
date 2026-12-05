@@ -30,6 +30,8 @@ const HELP = `factory — software factory CLI
   factory step ID                   what to run now (agents + prompts, JSON)
   factory complete ID               validate outputs, run gate, advance
   factory report ID [--open]        (re)render report.html
+  factory app start|stop ID --role builder|qa|ui   run the job's dev server on its own port (app.dev_command)
+  factory cost ID                   tokens and cost of the job's agents (from Claude Code transcripts)
   factory dashboard [--port 4555]   local web dashboard (all registered repos)
 `;
 
@@ -74,6 +76,15 @@ async function main() {
       const p = renderReport(f, J.loadJob(f, sub ?? die("report ID")));
       if (subArgs.flags.open) Bun.spawnSync(["open", p]);
       return out(p);
+    }
+    case "app":
+      return out(await J.app(sub ?? die("app start|stop ID --role R"), pos[0] ?? die("app start|stop ID --role R"), flagStr(flags, "role") ?? die("--role builder|qa|ui")));
+    case "cost": {
+      const f = requireFactory();
+      const j = J.loadJob(f, sub ?? die("cost ID"));
+      const { jobCost } = await import("./cost");
+      const { loadConfig } = await import("./config");
+      return out(jobCost(J.forJob(loadConfig(f), j), J.jobDir(f, j.id), j));
     }
     case "dashboard": {
       const { serve } = await import("./dashboard");
