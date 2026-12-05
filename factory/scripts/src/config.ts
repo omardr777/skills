@@ -28,6 +28,8 @@ export interface Config {
   app?: { dev_command?: string; url?: string; ready_timeout_seconds?: number; port_base?: number };
   /** USD per million tokens, keyed by a substring of the model id. Used for cost per job; a model with no match shows tokens only. */
   prices?: Record<string, Price>;
+  /** Optional cap in USD on the job's agents. Once spent, the job stops starting fix rounds and goes to a human. */
+  budget_usd?: number;
 }
 
 export interface Price { input: number; output: number; cache_write_5m: number; cache_write_1h: number; cache_read: number }

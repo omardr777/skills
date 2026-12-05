@@ -84,6 +84,7 @@ These keys live in `.factory/config.yaml`:
 - `recall` — token budgets for recalled memory.
 - `linear.statuses` — Linear status names.
 - `app` — how reviewers run the app (see **Browser review**): `dev_command`, `url` (default `http://localhost:{{port}}`), `ready_timeout_seconds`, `port_base` (default 5100).
+- `budget_usd` — optional cap on each job's agent cost. Once reached, the job starts no more fix rounds and goes to a human (a job whose reviewers all passed still reaches decide, with the budget as an escalation reason). Unknown cost never blocks.
 - `prices` — USD per million tokens by model-id substring (`input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`). Defaults are Anthropic API list prices; on a subscription read the result as API-equivalent cost.
 
 ## Not verified
