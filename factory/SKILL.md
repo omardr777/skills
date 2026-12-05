@@ -28,13 +28,16 @@ Per repo, everything lives in the gitignored `.factory/` directory: `config.yaml
 |---|---|
 | `/factory init`, `/factory setup` | Follow [references/setup.md](references/setup.md) |
 | `/factory "<task>"` | `$F job new --prompt "<task>"`, then **Run loop** |
+| `/factory "<task>" on feat/seo` | Same, with `--base feat/seo` (add `--pr-into <branch>` if it is not the repo default). Per job, no config edit |
 | `/factory LIN-123` | **Linear intake**, then **Run loop** |
 | `/factory #42` | `$F job new --source github --ref 42`, then **Run loop** |
 | `/factory run` | `$F job sync`, then **Run loop** over `$F next` |
 | `/factory status` | `$F job list`, and offer the dashboard |
-| `/factory approve 12` | `$F job approve 12` (merges) |
+| `/factory approve 12` | `$F job approve 12` (merges; in task branch mode it only marks the job done) |
 | `/factory feedback 12 "<text>"` | `$F job feedback 12 --body "<text>"`, then **Run loop** |
 | `/factory reject 12 "<why>"` | `$F job reject 12 --reason "<why>"`, then **Run loop** |
+| `/factory done 12` | `$F job done 12 [--note "<how it landed>"]`: the human landed the work. Closes it as merged and keeps its memory |
+| `/factory cancel 12` | `$F job cancel 12`: throw it away. Refuses a job that passed review; offer `done` instead, use `--force` only if the user insists |
 | `/factory remember "<text>"` | `$F mem add --type lesson --title "…" --body "…" --paths "…"` |
 | `/factory dashboard` | Run `$F dashboard` in the background and give the user the URL |
 
@@ -49,9 +52,11 @@ Repeat for each job until `$F next` returns an empty list:
 - [ ] `$F complete <id>`. If it reports a malformed output file, send the error to that agent, have it fix the file, and retry.
 - [ ] If the result contains `notify`, deliver it (see **Reporters**).
 
+The builder commits its own work with the `commit` skill. If `.factory/config.yaml` sets `commit_rules`, the gate also checks every job commit message. Agent prompts embed the skills their agent file lists, and `complete` fails when an output's `SKILLS:` line misses one: re-run that agent.
+
 Read only the agents' one-line replies and the CLI JSON, never the full job files. In a builder fix round, you may `SendMessage` the previous builder instead of spawning a new one. Either way works, because each prompt is self-contained.
 
-When a job ends, tell the user in 2-3 lines: the outcome, the PR link, and the report (run `open <repo>/.factory/runs/<id>/report.html`). For a `needs-human` job, list their options: approve, feedback or reject.
+When a job ends, tell the user in 2-3 lines: the outcome, the PR link, and the report (run `open <repo>/.factory/runs/<id>/report.html`). For a `needs-human` job, list their options: approve, feedback, reject, or done if they land it themselves. Mention the report's **Not verified** list when it has items.
 
 ## Linear intake
 
@@ -74,6 +79,7 @@ When human feedback arrives on Linear or the PR, run `/factory feedback <id> "<t
 
 - The repo's own rules (CLAUDE.md, AGENTS.md, CONTRIBUTING, CI) override generic practice.
 - Never merge yourself. Only `$F complete` (when `auto_merge` is true) and `$F job approve` merge.
+- **Task branch mode** (the job's base differs from its PR target, e.g. `--base feat/seo` with `pr_into: main`): reviewed jobs fast-forward `feat/seo` and share one draft PR into `main` that only a human merges. Details in [references/pipeline.md](references/pipeline.md).
 - Never skip the gate. Never edit `.factory/runs/*/job.json` by hand.
 - Never put secrets in prompts or memory.
 

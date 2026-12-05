@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve, basename } from "node:path";
 import { git, HOME_FACTORY, readJson, readText, FactoryError } from "./util";
-import { listJobs, loadJob, approve, feedback, reject, jobDir } from "./job";
+import { listJobs, loadJob, approve, feedback, reject, done, jobDir, CLOSED_STAGES } from "./job";
 import { loadAll, recall, writeOps, getEntry } from "./mem";
 
 function repos(): string[] {
@@ -40,7 +40,7 @@ export function serve(port: number) {
         if (p === "/api/repos")
           return json(repos().map((r) => {
             const jobs = listJobs(join(r, ".factory"));
-            return { root: r, name: basename(r), active: jobs.filter((j) => !["merged", "rejected"].includes(j.stage)).length, waiting: jobs.filter((j) => ["needs-human", "needs-info"].includes(j.stage)).length };
+            return { root: r, name: basename(r), active: jobs.filter((j) => !CLOSED_STAGES.includes(j.stage)).length, waiting: jobs.filter((j) => ["needs-human", "needs-info"].includes(j.stage)).length };
           }));
         if (p === "/api/jobs") {
           const r = repoOf(url);
@@ -107,6 +107,7 @@ export function serve(port: number) {
             if (b.action === "approve") return approve(b.id);
             if (b.action === "feedback") return feedback(b.id, String(b.text ?? ""));
             if (b.action === "reject") return reject(b.id, String(b.text ?? ""));
+            if (b.action === "done") return done(b.id, String(b.text ?? "") || undefined);
             throw new FactoryError("unknown action");
           });
           return json(res);
@@ -138,7 +139,7 @@ main{display:grid;grid-template-columns:minmax(280px,420px) 1fr;gap:16px;padding
 .item{padding:10px;border-radius:8px;cursor:pointer;border:1px solid transparent}.item:hover{background:var(--bg)}.item.sel{border-color:var(--accent);background:var(--info-bg)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.muted{color:var(--muted)}.sp{flex:1}
 .chip{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600;background:var(--line)}
-.s-merged{background:var(--good-bg);color:var(--good)}.s-rejected{background:var(--bad-bg);color:var(--bad)}.s-needs-human,.s-needs-info{background:var(--warn-bg);color:var(--warn)}.s-active{background:var(--info-bg);color:var(--accent)}
+.s-merged{background:var(--good-bg);color:var(--good)}.s-rejected{background:var(--bad-bg);color:var(--bad)}.s-cancelled{background:var(--line);color:var(--muted)}.s-needs-human,.s-needs-info{background:var(--warn-bg);color:var(--warn)}.s-active{background:var(--info-bg);color:var(--accent)}
 pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;max-height:60vh;overflow:auto;font:12px ui-monospace,Menlo,monospace}
 textarea{width:100%;min-height:220px;font:12.5px ui-monospace,Menlo,monospace}input.w{width:100%}
 .steps{display:flex;gap:4px;flex-wrap:wrap;margin:8px 0}.steps span{font-size:11px;padding:2px 8px;border-radius:6px;background:var(--bg);border:1px solid var(--line)}.steps span.done{background:var(--good-bg);color:var(--good);border-color:transparent}.steps span.cur{background:var(--accent);color:#fff;border-color:transparent}
@@ -154,7 +155,7 @@ const api=(p,b)=>fetch(p,b?{method:'POST',headers:{'content-type':'application/j
 const q=o=>'?'+new URLSearchParams({repo,...o});
 const flash=m=>{$('#msg').textContent=m;setTimeout(()=>$('#msg').textContent='',4000)};
 const STAGES=['context','spec','build','review','decide','retro','report'];
-const cls=s=>['merged','rejected','needs-human','needs-info'].includes(s)?'s-'+s:'s-active';
+const cls=s=>['merged','rejected','cancelled','needs-human','needs-info'].includes(s)?'s-'+s:'s-active';
 async function loadRepos(){const rs=await api('/api/repos');$('#repo').innerHTML=rs.map(r=>'<option value="'+esc(r.root)+'">'+esc(r.name)+(r.waiting?' ('+r.waiting+' waiting)':'')+'</option>').join('');repo=repo||rs[0]?.root;$('#repo').value=repo;if(!rs.length)$('#list').innerHTML='<p class="muted">No factory repos yet. Run /factory init in a repo.</p>'}
 async function render(){if(!repo)return;tab==='jobs'?renderJobs():renderMemory()}
 async function renderJobs(){const jobs=await api('/api/jobs'+q({}));$('#list').innerHTML='<h2>Jobs</h2>'+(jobs.map(j=>'<div class="item'+(sel===j.id?' sel':'')+'" data-id="'+j.id+'"><div class="row"><b>#'+j.id+'</b><span class="chip '+cls(j.stage)+'">'+esc(j.stage)+'</span><span class="muted">r'+j.round+'/'+j.round_limit+'</span></div><div>'+esc(j.title)+'</div><div class="muted">'+esc(j.source)+(j.ref?' '+esc(j.ref):'')+' · '+esc(j.updated.slice(0,16).replace('T',' '))+'</div></div>').join('')||'<p class="muted">No jobs.</p>');
@@ -164,13 +165,13 @@ let h='<div class="row"><h2>#'+j.id+' '+esc(j.title)+'</h2><span class="sp"></sp
 h+='<div class="steps">'+STAGES.map((s,i)=>'<span class="'+(ci<0||i<ci?'done':i===ci?'cur':'')+'">'+s+'</span>').join('')+'</div>';
 h+='<div class="muted">risk '+esc(j.risk||'?')+' · round '+j.round+'/'+j.round_limit+(j.pr_url?' · <a target=_blank href="'+esc(j.pr_url)+'">PR</a>':'')+(j.branch?' · '+esc(j.branch):'')+'</div>';
 if(j.outcome_reason)h+='<p><b>Why:</b> '+esc(j.outcome_reason)+'</p>';
-if(j.stage==='needs-human'||j.stage==='needs-info'){h+='<div class="card" style="margin:10px 0"><textarea id="fb" style="min-height:80px" placeholder="Feedback / answer / reject reason"></textarea><div class="row" style="margin-top:8px">'+(j.stage==='needs-human'?'<button class="primary" data-a="approve">Approve & merge</button>':'')+'<button data-a="feedback">'+(j.stage==='needs-info'?'Answer':'Send feedback')+'</button><button class="danger" data-a="reject">Reject</button></div><p class="muted">Feedback and rejections are saved to memory. Then run <code>/factory run</code> to continue.</p></div>'}
+if(j.stage==='needs-human'||j.stage==='needs-info'){h+='<div class="card" style="margin:10px 0"><textarea id="fb" style="min-height:80px" placeholder="Feedback / answer / reject reason"></textarea><div class="row" style="margin-top:8px">'+(j.stage==='needs-human'?'<button class="primary" data-a="approve">Approve & merge</button>':'')+(j.stage==='needs-human'?'<button data-a="done" title="You landed the work yourself">Done (landed by hand)</button>':'')+'<button data-a="feedback">'+(j.stage==='needs-info'?'Answer':'Send feedback')+'</button><button class="danger" data-a="reject">Reject</button></div><p class="muted">Feedback and rejections are saved to memory. Then run <code>/factory run</code> to continue.</p></div>'}
 if(hasReport)h+='<h2>Report</h2><iframe src="/report'+q({id})+'"></iframe>';
 h+='<h2>Files</h2><div class="row">'+files.map(f=>'<button data-f="'+esc(f)+'">'+esc(f)+'</button>').join('')+'</div><pre id="fv" class="muted">Pick a file.</pre>';
 h+='<h2>Timeline</h2><pre>'+j.history.map(x=>esc(x.at.slice(0,19).replace('T',' '))+'  '+esc(x.stage)+(x.note?'  ('+esc(x.note)+')':'')).join('\\n')+'</pre>';
 $('#detail').innerHTML=h;
 document.querySelectorAll('#detail [data-f]').forEach(b=>b.onclick=async()=>{$('#fv').textContent=await fetch('/api/file'+q({id,f:b.dataset.f})).then(r=>r.text())});
-document.querySelectorAll('#detail [data-a]').forEach(b=>b.onclick=async()=>{const a=b.dataset.a,text=$('#fb')?.value||'';if(a!=='approve'&&!text.trim())return flash('Write something first');if(a==='approve'&&!confirm('Merge PR now?'))return;try{await api('/api/job/action',{id,action:a,text});flash(a+' done');showJob(id);renderJobs()}catch(e){flash(e.message)}})}
+document.querySelectorAll('#detail [data-a]').forEach(b=>b.onclick=async()=>{const a=b.dataset.a,text=$('#fb')?.value||'';if(a!=='approve'&&a!=='done'&&!text.trim())return flash('Write something first');if(a==='approve'&&!confirm('Merge PR now?'))return;try{await api('/api/job/action',{id,action:a,text});flash(a+' done');showJob(id);renderJobs()}catch(e){flash(e.message)}})}
 let mq='',mt='';
 async function renderMemory(){const ms=await api('/api/memory'+q({q:mq,type:mt}));
 $('#list').innerHTML='<h2>Memory</h2><div class="row"><input id="mq" class="w" placeholder="Search text or path (src/auth/x.ts)" value="'+esc(mq)+'"><select id="mt"><option value="">all types</option>'+['map','convention','decision','lesson','history'].map(t=>'<option'+(t===mt?' selected':'')+'>'+t+'</option>').join('')+'</select></div><div id="ml" style="margin-top:8px">'+(ms.map(m=>'<div class="item'+(sel===m.id?' sel':'')+'" data-id="'+esc(m.id)+'"><div class="row"><b>'+esc(m.id)+'</b><span class="chip">'+esc(m.type)+'</span>'+(m.pinned?'📌':'')+(m.confidence?'<span class="muted">'+esc(m.confidence)+'</span>':'')+'</div><div>'+esc(m.title)+'</div>'+(m.paths?.length?'<div class="muted">'+esc(m.paths.join(', '))+'</div>':'')+'</div>').join('')||'<p class="muted">Nothing.</p>')+'</div><h2 style="margin-top:14px">History</h2><div id="mlog"></div>';

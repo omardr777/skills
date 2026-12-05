@@ -17,7 +17,7 @@ The JSON shows `stack`, `gate_candidates`, `knowledge_files`, `ci_workflows`, `r
 3. **Auto-merge**: off (recommended until you trust it) / on for low+medium risk.
 4. **Linear** (only if a Linear MCP is available): which team, and confirm status names (In Progress / In Review / Done / Canceled).
 
-Then edit `.factory/config.yaml` (gate.commands, reviewers, auto_merge, linear) and create any extra reviewer agent files (copy `reviewer-code.md`, change role, checks, output name and `when`). Add project-specific `escalate_paths` if obvious (e.g. `supabase/migrations/**`).
+Then edit `.factory/config.yaml` (gate.commands, reviewers, auto_merge, linear; for a task branch set `base_branch: feat/<task>` and keep `pr_into: main`) and create any extra reviewer agent files (copy `reviewer-code.md`, change role, checks, output name and `when`). Add project-specific `escalate_paths` if obvious (e.g. `supabase/migrations/**`).
 
 ## 3. Seed memory
 

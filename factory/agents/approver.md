@@ -11,6 +11,10 @@ Read: `{{job_dir}}/spec.md`, the latest `{{round_dir}}/build.md`, `{{round_dir}}
 Hard escalation reasons already found by the factory:
 {{escalate_reasons}}
 
+Not verified (skipped checks, UI not driven, services down):
+{{not_verified}}
+These go to the human in the report. They are not a reason to ESCALATE on their own; escalate only if one of them hides real risk for this change.
+
 APPROVE only if ALL hold:
 - every acceptance criterion is met with evidence (spot-check at least one yourself)
 - gate passed and all reviewers passed

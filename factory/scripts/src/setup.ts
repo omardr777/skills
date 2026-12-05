@@ -70,7 +70,7 @@ export function init(force = false) {
     if (force || !existsSync(dst)) copyFileSync(join(SKILL_DIR, "agents", a), dst);
   }
   if (created) {
-    const cfg = { ...DEFAULT_CONFIG, base_branch: det.base_branch, reviewers: [...DEFAULT_CONFIG.reviewers, ...(det.has_ui ? ["reviewer-ui"] : [])] };
+    const cfg = { ...DEFAULT_CONFIG, base_branch: det.base_branch, pr_into: det.base_branch, reviewers: [...DEFAULT_CONFIG.reviewers, ...(det.has_ui ? ["reviewer-ui"] : [])] };
     writeAtomic(join(f, "config.yaml"), `# Software factory config. Edit freely, or run /factory setup.\n${toYaml(cfg)}`);
   }
   if (!existsSync(join(f, "memory", "map.md")))
