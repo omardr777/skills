@@ -18,6 +18,8 @@ An agent file can list skills in its frontmatter: `skills: [react-coding-style, 
 
 Each repo has its own editable copies in `.factory/agents/<name>.md`. The CLI falls back to the copies in this skill's `agents/` directory.
 
+When the skill updates, `factory agents sync` brings the new prompts in with a three-way merge against `.factory/agents/.base/` (the skill version each copy came from), so the repo's own edits stay. A conflict, or a copy made before sync existed, gets a `<name>.md.new` instead; settle it with `factory agents resolve NAME --take|--keep`. Every sync is a commit in `.factory`'s git, so it can be undone.
+
 ```markdown
 ---
 role: performance
@@ -84,6 +86,7 @@ These keys live in `.factory/config.yaml`:
 - `recall` — token budgets for recalled memory.
 - `linear.statuses` — Linear status names.
 - `app` — how reviewers run the app (see **Browser review**): `dev_command`, `url` (default `http://localhost:{{port}}`), `ready_timeout_seconds`, `port_base` (default 5100).
+- `budget_usd` — optional cap on each job's agent cost. Once reached, the job starts no more fix rounds and goes to a human (a job whose reviewers all passed still reaches decide, with the budget as an escalation reason). Unknown cost never blocks.
 - `prices` — USD per million tokens by model-id substring (`input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`). Defaults are Anthropic API list prices; on a subscription read the result as API-equivalent cost.
 
 ## Not verified
@@ -97,7 +100,8 @@ With `app.dev_command` set and the `agent-browser` CLI installed (`npm install -
 - `factory app start ID --role ui|qa|builder` runs `dev_command` in the job worktree on a port unique to the job and role (`{{port}}` and `$PORT` are set), waits until `url` answers, and prints it. `factory app stop` kills that process group and whatever still listens on that port, never by name. `complete` and the end of a job stop anything left running.
 - Each role uses its own browser session (`job-<id>-<role>`), so parallel reviewers never share a browser.
 - Screenshots go to `round-N/shots/<role>-<screen>-desktop|phone.png`; the report shows them.
-- No dev command or no `agent-browser`: the block tells the agent to review the code and write a `NOT-VERIFIED` line instead. They never sign in or submit real forms.
+- Without `agent-browser`, the agents use a browser tool they have (Claude in Chrome, a built-in browser pane, a Playwright MCP). That browser is shared and may be the user's own, so only one reviewer drives it (`reviewer-ui` if enabled, else QA), in tabs it opens itself.
+- No dev command, or no browser tool at all: the agent reviews the code and writes a `NOT-VERIFIED` line. Agents never sign in or submit real forms.
 
 ## Cost
 

@@ -10,6 +10,9 @@ const HELP = `factory — software factory CLI
 
   factory init [--force]            create .factory/ in this repo (gitignored)
   factory detect                    stack, gate candidates, knowledge files (JSON)
+  factory doctor                    check everything the factory needs, with a fix for each gap
+  factory agents status|sync        bring skill updates into .factory/agents, keeping this repo's edits
+  factory agents resolve NAME --take|--keep   settle a NAME.md.new left by sync
   factory root                      print repo root and factory dir
 
   factory mem query [--text T] [--paths a,b] [--type lesson,convention] [--budget N] [--json] [--job ID --agent NAME]
@@ -55,6 +58,18 @@ async function main() {
       return out(init(!!parseArgs(process.argv.slice(3)).flags.force));
     case "detect":
       return out(detect());
+    case "doctor": {
+      const { doctor } = await import("./doctor");
+      return out(doctor());
+    }
+    case "agents": {
+      const A = await import("./agents");
+      const f = requireFactory();
+      if (sub === "status") return out(A.agentsStatus(f));
+      if (sub === "sync") return out(A.agentsSync(f));
+      if (sub === "resolve") return out(A.agentsResolve(f, pos[0] ?? die("agents resolve NAME --take|--keep"), flags.take ? "take" : flags.keep ? "keep" : die("--take or --keep")));
+      return die("agents status|sync|resolve");
+    }
     case "root": {
       const r = repoRoot();
       return out({ root: r, factory: join(r, ".factory") });
