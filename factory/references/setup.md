@@ -30,6 +30,6 @@ Spawn ONE agent (sonnet) with this task, run from the repo root:
 > 3. DECISIONS: for each ADR / documented decision: `factory mem add --type decision ...`. Max ~10.
 > Do not invent rules. Reply with counts.
 
-Finally run `$F mem list` and show the user a short summary: gate commands, reviewers, auto-merge, memory counts, and how to start: `/factory "<task>"` or `/factory LIN-123`.
+Finally run `$F doctor` and `$F mem list`, and show the user a short summary: anything `doctor` flags (with its fix), gate commands, reviewers, auto-merge, memory counts, and how to start: `/factory "<task>"` or `/factory LIN-123`.
 
 Optional later (only if the user asks): mine past merged PR review comments into lessons.

@@ -18,6 +18,8 @@ An agent file can list skills in its frontmatter: `skills: [react-coding-style, 
 
 Each repo has its own editable copies in `.factory/agents/<name>.md`. The CLI falls back to the copies in this skill's `agents/` directory.
 
+When the skill updates, `factory agents sync` brings the new prompts in with a three-way merge against `.factory/agents/.base/` (the skill version each copy came from), so the repo's own edits stay. A conflict, or a copy made before sync existed, gets a `<name>.md.new` instead; settle it with `factory agents resolve NAME --take|--keep`. Every sync is a commit in `.factory`'s git, so it can be undone.
+
 ```markdown
 ---
 role: performance

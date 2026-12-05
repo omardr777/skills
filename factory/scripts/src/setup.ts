@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { DEFAULT_CONFIG } from "./config";
 import { ensureDir, factoryDir, git, HOME_FACTORY, toYaml, readJson, readText, repoRoot, sh, SKILL_DIR, writeAtomic, writeJson } from "./util";
 import { commitMemory } from "./mem";
+import { recordBase } from "./agents";
+import { doctor } from "./doctor";
 
 export function detect(root = repoRoot()) {
   const has = (p: string) => existsSync(join(root, p));
@@ -74,7 +76,11 @@ export function init(force = false) {
   for (const d of ["memory/conventions", "memory/decisions", "memory/lessons", "memory/history", "agents", "runs"]) ensureDir(join(f, d));
   for (const a of readdirSync(join(SKILL_DIR, "agents"))) {
     const dst = join(f, "agents", a);
-    if (force || !existsSync(dst)) copyFileSync(join(SKILL_DIR, "agents", a), dst);
+    if (!a.endsWith(".md")) continue;
+    if (force || !existsSync(dst)) {
+      copyFileSync(join(SKILL_DIR, "agents", a), dst);
+      recordBase(f, a.slice(0, -3));
+    }
   }
   if (created) {
     // prices stay in code (updated with the skill); set them in config.yaml only to override.
@@ -84,7 +90,7 @@ export function init(force = false) {
   }
   if (!existsSync(join(f, "memory", "map.md")))
     writeAtomic(join(f, "memory", "map.md"), `---\nid: MAP\ntype: map\ntitle: Project map\npinned: true\n---\n\n(Filled by /factory init.)\n`);
-  writeAtomic(join(f, ".gitignore"), "runs/\n*.lock\n*.tmp-*\n");
+  writeAtomic(join(f, ".gitignore"), "runs/\n*.lock\n*.tmp-*\n*.md.new\n");
   if (!existsSync(join(f, ".git"))) git(["init", "-q", "-b", "main"], f);
   commitMemory(f, created ? "factory init" : "factory re-init");
 
@@ -100,5 +106,5 @@ export function init(force = false) {
   const repos: string[] = existsSync(reg) ? readJson<string[]>(reg) : [];
   if (!repos.includes(root)) writeJson(reg, [...repos, root]);
 
-  return { created, factory: f, gitignore_added: add, ...det };
+  return { created, factory: f, gitignore_added: add, ...det, doctor: doctor(root) };
 }

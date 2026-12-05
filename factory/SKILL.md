@@ -32,6 +32,8 @@ Per repo, everything lives in the gitignored `.factory/` directory: `config.yaml
 | `/factory LIN-123` | **Linear intake**, then **Run loop** |
 | `/factory #42` | `$F job new --source github --ref 42`, then **Run loop** |
 | `/factory run` | `$F job sync`, then **Run loop** over `$F next` |
+| `/factory doctor` | `$F doctor`: show each `warn`/`fail` with its `fix`. Also run it when a job fails for an environment reason |
+| `/factory update` | `$F agents sync` after the skill was updated. For each `.md.new` it leaves, show the user the diff and run `$F agents resolve NAME --take` or `--keep` |
 | `/factory status` | `$F job list`, and offer the dashboard |
 | `/factory approve 12` | `$F job approve 12` (merges; in task branch mode it only marks the job done) |
 | `/factory feedback 12 "<text>"` | `$F job feedback 12 --body "<text>"`, then **Run loop** |
@@ -42,7 +44,7 @@ Per repo, everything lives in the gitignored `.factory/` directory: `config.yaml
 | `/factory cost 12` | `$F cost 12`: tokens and cost per agent |
 | `/factory dashboard` | Run `$F dashboard` in the background and give the user the URL |
 
-If `.factory/config.yaml` is missing, run setup first.
+If `.factory/config.yaml` is missing, run setup first. If `$F doctor` reports `"ready": false`, fix that before starting jobs.
 
 ## Run loop
 
