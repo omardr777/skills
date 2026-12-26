@@ -1,0 +1,14 @@
+{
+  "title_page": {
+    "before_team": [
+      ["University name", 13, false, 18],
+      ["College and department", 13, false, 0],
+      ["Course code - Report type", 16, true, 24],
+      ["Project title", 18, true, 14],
+      ["By", 12, false, 14]
+    ],
+    "team": [{"name": "Student One", "id": "0000000000", "role": "Leader"}, {"name": "Student Two", "id": "0000000000", "role": "Member"}],
+    "after_team": [["Supervised by", 12, false, 16], ["Supervisor name", 13, true, 0], ["Submission date", 12, false, 14]]
+  },
+  "style": {}
+}
