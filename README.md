@@ -6,6 +6,14 @@ Each subfolder is one skill. Drop it into `~/.claude/skills/` and restart Claude
 
 ## Skills in this repo
 
+### [coursework](./coursework)
+
+University coursework traced to the rubric: Word reports, paper reviews, revisions graded by fresh sub-agent reviewers, submission checks and group slides. Needs `python-docx`; PDF export needs Microsoft Word on macOS. Uses `talk-deck` for slides.
+
+### [talk-deck](./talk-deck)
+
+Plan and build a live-talk slide deck as one offline HTML file: story interview first, then style, build and revision. Needs Node 22+ and Chrome.
+
 ### [factory](./factory)
 
 A software factory with memory. It takes a task (a prompt, a Linear issue or a GitHub issue) and runs it through context → spec → build → gate → parallel review (code, QA, security) in a fix loop. It then merges the change or hands it to a human with a visual change report. A retro step after every job writes lessons, conventions and decisions to a per-project memory. That memory is recalled by file path and full-text search for later jobs.
