@@ -1,6 +1,6 @@
 ---
 name: talk-deck
-description: Plans and builds a live-talk slide deck as one offline HTML file. Interviews the speaker one question at a time, first for the story and agenda, then for the style. Builds Apple-style slides (one idea each, large type, real visuals, short animations that play once) from real data, real runs and real logos. Checks every slide in headless Chrome. Use when the user wants to plan, build, restructure or polish a presentation, talk or slide deck for an audience, especially one built on their own projects, demos or benchmarks. For decks centred on data plots, use interactive-slides. For narrated explainer videos, use visual-explainer.
+description: Plans and builds a live-talk slide deck as one offline HTML file. Interviews the speaker one question at a time, first for the story and agenda, then for the style. Builds Apple-style slides (one idea each, large type, real visuals, short animations that play once) from real data, real runs and real logos. Checks every slide in headless Chrome. Use when the user wants to plan, build, restructure or polish a presentation, talk or slide deck for an audience, especially one built on their own projects, demos or benchmarks. For narrated explainer videos, use visual-explainer.
 ---
 
 # Talk deck
