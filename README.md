@@ -20,17 +20,11 @@ A software factory with memory. It takes a task (a prompt, a Linear issue or a G
 
 Requires [Bun](https://bun.sh) and, for PRs, an authenticated `gh` CLI. Run `/factory init` once per repo, then `/factory "<task>"` or `/factory LIN-123`. Run `factory dashboard` to open a local web page that shows jobs and memory.
 
-### [interactive-slides](./interactive-slides)
-
-Build a single-file interactive HTML slide deck (Plotly / D3 / Chart.js) for a project, dataset, paper, or topic. Runs a relentless interview first via `AskUserQuestion`, then writes one self-contained `slides.html`. Supports Arabic/RTL, optional KaTeX math, optional headless-Chrome verification.
-
-Hardened against the "viz silently doesn't paint" failure mode — bundles a `?selftest=1` harness and a `verify_html.sh` script that walks every slide in headless Chrome and reports per-slide JS errors + empty plot containers.
-
 ## Install one skill
 
 ```bash
 git clone https://github.com/omardr777/skills.git
-cp -R skills/interactive-slides ~/.claude/skills/
+cp -R skills/talk-deck ~/.claude/skills/
 # restart Claude Code
 ```
 
